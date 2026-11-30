@@ -1,5 +1,6 @@
 const SERVER_URL = "https://nvmso-backend.onrender.com";
 const ORG_TOKEN_KEY = "nvmso_org_token";
+const ORG_SEEN_CHAT_STORAGE_KEY = "nvmso_org_seen_chat_map";
 
 let orgToken = sessionStorage.getItem(ORG_TOKEN_KEY) || "";
 let currentOrg = null;
@@ -8,6 +9,81 @@ let autoRefreshTimer = null;
 let latestStudentsCache = [];
 let seenIncomingChatIds = new Set();
 let unreadChatCount = 0;
+let latestLoadedMessages = [];
+
+function getOrgSeenChatMap() {
+  try {
+    const raw = localStorage.getItem(ORG_SEEN_CHAT_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function getSavedSeenLatestKey(orgCode) {
+  const code = String(orgCode || getOrgCodeUpper()).trim().toUpperCase();
+  if (!code) return "";
+  const map = getOrgSeenChatMap();
+  return String(map[code] || "").trim();
+}
+
+function saveSeenLatestKey(orgCode, msgKey) {
+  const code = String(orgCode || getOrgCodeUpper()).trim().toUpperCase();
+  const key = String(msgKey || "").trim();
+  if (!code || !key) return;
+  const map = getOrgSeenChatMap();
+  map[code] = key;
+  try {
+    localStorage.setItem(ORG_SEEN_CHAT_STORAGE_KEY, JSON.stringify(map));
+  } catch (_) {}
+}
+
+function buildOrgChatMessageKey(m, idx = 0) {
+  const senderName = String(m?.sender || m?.senderName || "");
+  const text = String(m?.message || m?.text || m?.query || "");
+  const timeStr = String(m?.timestamp || m?.time || m?.createdAt || "");
+  return String(m?.id || m?._id || `${idx}_${senderName}_${text}_${timeStr}`);
+}
+
+function markLatestMessagesSeen() {
+  const code = getOrgCodeUpper();
+  if (!code || !latestLoadedMessages.length) return;
+  const lastIdx = latestLoadedMessages.length - 1;
+  const latestKey = buildOrgChatMessageKey(latestLoadedMessages[lastIdx], lastIdx);
+  saveSeenLatestKey(code, latestKey);
+  latestLoadedMessages.forEach((m, idx) => {
+    seenIncomingChatIds.add(buildOrgChatMessageKey(m, idx));
+  });
+}
+
+(function injectOrgChatBlinkStyles() {
+  if (document.getElementById("nvms-org-chat-blink-style")) return;
+  const style = document.createElement("style");
+  style.id = "nvms-org-chat-blink-style";
+  style.textContent = `
+    @keyframes nvmsOrgChatBlink {
+      0%, 100% {
+        background-color: #0284c7;
+        color: #ffffff;
+        box-shadow: 0 0 0 0 rgba(250, 204, 21, 0.9), 0 0 12px rgba(250, 204, 21, 0.85);
+        transform: scale(1);
+      }
+      50% {
+        background-color: #facc15;
+        color: #090d16;
+        box-shadow: 0 0 0 6px rgba(250, 204, 21, 0), 0 0 18px rgba(250, 204, 21, 1);
+        transform: scale(1.06);
+      }
+    }
+    .org-chat-btn-blink {
+      animation: nvmsOrgChatBlink 0.9s infinite ease-in-out !important;
+      border: 1px solid #fef08a !important;
+      font-weight: 900 !important;
+    }
+  `;
+  document.head.appendChild(style);
+})();
 
 function escapeHtml(str) {
   return String(str ?? "")
@@ -519,7 +595,12 @@ function updateUnreadChatBadges(count) {
   unreadChatCount = Math.max(0, Number(count) || 0);
   const headerBadge = document.getElementById("header-chat-badge");
   const panelBadge = document.getElementById("panel-chat-badge");
-  const topNoticeBell = document.getElementById("nvms-notice-bell-wrap");
+  const headerChatBtn =
+    document.getElementById("org-header-chat-btn") ||
+    document.querySelector(".wa-chat-header-btn");
+  const panelChatHeader =
+    document.getElementById("org-chat-panel-header") ||
+    document.querySelector("#organizer-support-chat-section .chat-panel-header");
 
   [headerBadge, panelBadge].forEach(badge => {
     if (!badge) return;
@@ -534,13 +615,19 @@ function updateUnreadChatBadges(count) {
     }
   });
 
-  if (topNoticeBell) {
+  if (headerChatBtn) {
     if (unreadChatCount > 0) {
-      topNoticeBell.classList.remove("hidden");
-      topNoticeBell.classList.add("blink-badge");
+      headerChatBtn.classList.add("org-chat-btn-blink");
     } else {
-      topNoticeBell.classList.add("hidden");
-      topNoticeBell.classList.remove("blink-badge");
+      headerChatBtn.classList.remove("org-chat-btn-blink");
+    }
+  }
+
+  if (panelChatHeader) {
+    if (unreadChatCount > 0) {
+      panelChatHeader.classList.add("org-chat-btn-blink");
+    } else {
+      panelChatHeader.classList.remove("org-chat-btn-blink");
     }
   }
 }
@@ -842,7 +929,7 @@ function loadDashboardView() {
       fetchGlobalConfigAndNotice();
       fetchRegisteredStudentsList();
       fetchOrganizerChatMessages(true);
-    }, 25000);
+    }, 15000);
   }
 }
 
@@ -1429,6 +1516,7 @@ window.toggleOrganizerChatBox = function () {
   if (isHidden) {
     area.classList.remove("hidden");
     if (icon) icon.textContent = "▲ Hide Chat";
+    markLatestMessagesSeen();
     updateUnreadChatBadges(0);
     fetchOrganizerChatMessages(false);
   } else {
@@ -1445,6 +1533,7 @@ window.openOrganizerChatFromHeader = function () {
     area.classList.remove("hidden");
     if (icon) icon.textContent = "▲ Hide Chat";
   }
+  markLatestMessagesSeen();
   updateUnreadChatBadges(0);
   section?.scrollIntoView({ behavior: "smooth" });
   fetchOrganizerChatMessages(false);
@@ -1477,15 +1566,21 @@ function renderChatThread(msgs) {
   const box = document.getElementById("organizer-chat-box");
   if (!box) return;
 
-  if (!msgs.length) {
+  latestLoadedMessages = Array.isArray(msgs) ? msgs : [];
+
+  if (!latestLoadedMessages.length) {
     box.innerHTML = `<p style="color:#64748b; font-size:12px; text-align:center;">No messages yet. Send a message to NVMSO portal below.</p>`;
+    updateUnreadChatBadges(0);
     return;
   }
 
+  const orgCodeKey = getOrgCodeUpper();
   const areaHidden = document.getElementById("organizer-chat-collapsible-area")?.classList.contains("hidden");
-  let newlyArrivedFromNvms = 0;
+  const savedSeenKey = getSavedSeenLatestKey(orgCodeKey);
+  const lastIdx = latestLoadedMessages.length - 1;
+  const latestKey = buildOrgChatMessageKey(latestLoadedMessages[lastIdx], lastIdx);
 
-  box.innerHTML = msgs
+  box.innerHTML = latestLoadedMessages
     .map((m, idx) => {
       const sentByOrg = isOutgoingOrganizerMessage(m);
       const senderName = sentByOrg
@@ -1499,13 +1594,8 @@ function renderChatThread(msgs) {
         ? `<div style="margin-top:6px;"><img src="${safeImg}" alt="Attachment" style="max-width:190px; border-radius:8px;"></div>`
         : "";
 
-      const msgKey = String(m.id || m._id || `${idx}_${senderName}_${text}_${timeStr}`);
-      if (!sentByOrg && !seenIncomingChatIds.has(msgKey)) {
-        seenIncomingChatIds.add(msgKey);
-        if (areaHidden) {
-          newlyArrivedFromNvms += 1;
-        }
-      }
+      const msgKey = buildOrgChatMessageKey(m, idx);
+      seenIncomingChatIds.add(msgKey);
 
       return `
         <div class="msg-row ${sentByOrg ? "sent" : "received"}">
@@ -1517,9 +1607,27 @@ function renderChatThread(msgs) {
     })
     .join("");
 
-  if (newlyArrivedFromNvms > 0 && areaHidden) {
-    updateUnreadChatBadges(unreadChatCount + newlyArrivedFromNvms);
+  if (!areaHidden) {
+    saveSeenLatestKey(orgCodeKey, latestKey);
+    updateUnreadChatBadges(0);
+  } else {
+    const lastMsg = latestLoadedMessages[lastIdx];
+    if (isOutgoingOrganizerMessage(lastMsg) || latestKey === savedSeenKey) {
+      saveSeenLatestKey(orgCodeKey, latestKey);
+      updateUnreadChatBadges(0);
+    } else {
+      let trailingIncoming = 0;
+      for (let i = lastIdx; i >= 0; i--) {
+        const k = buildOrgChatMessageKey(latestLoadedMessages[i], i);
+        if (k === savedSeenKey || isOutgoingOrganizerMessage(latestLoadedMessages[i])) {
+          break;
+        }
+        trailingIncoming += 1;
+      }
+      updateUnreadChatBadges(Math.max(1, trailingIncoming));
+    }
   }
+
   box.scrollTop = box.scrollHeight;
 }
 
