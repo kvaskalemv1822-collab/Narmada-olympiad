@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>NVMSO - Central Command Panel 2026</title>
-  <link rel="stylesheet" href="central.css?v=30">
+  <link rel="stylesheet" href="central.css?v=31">
   <style>
     .nvms-logo-title span:nth-child(1) { color: #38bdf8; }
     .nvms-logo-title span:nth-child(2) { color: #4ade80; }
@@ -61,10 +61,6 @@
     <div class="admin-subtitle">Narmada Valley Maths &amp; Science Olympiad 2026</div>
     <div style="margin-top: 12px; display: flex; justify-content: center; align-items: center; gap: 10px; flex-wrap: wrap;">
       <a href="question.html" class="btn-primary" style="padding: 8px 14px; background: #7c3aed; text-decoration: none; font-size: 12px; font-weight: bold;">📚 MANAGE QUESTION BANK</a>
-      <button type="button" onclick="scrollToSupportChatSection()" style="background: #0284c7; color: #fff; padding: 8px 14px; font-size: 12px; border-radius:6px; border:none; cursor:pointer; position:relative;">
-        💬 SUPPORT INBOX
-        <span id="admin-inbox-badge" class="admin-unread-badge hidden">0</span>
-      </button>
       <button type="button" onclick="logoutAdminSession()" style="background: #dc2626; color: #fff; padding: 8px 14px; font-size: 12px; border-radius:6px; border:none; cursor:pointer;">🔴 DISCONNECT</button>
     </div>
   </div>
@@ -125,18 +121,18 @@
     <button type="button" onclick="saveGlobalConfig()" class="btn-primary" style="background:#10b981; width:auto; cursor:pointer;">💾 Save Master Parameters</button>
   </div>
 
-  <!-- 1. ASSOCIATED SCHOOL ORGANIZERS, EXAM MODE & SETTLEMENTS -->
+  <!-- 1. ASSOCIATED SCHOOL ORGANIZERS, EXAM MODE, EXAM DATE & SETTLEMENTS -->
   <div class="card-box" style="border: 1px solid #38bdf8;">
-    <h3 style="color:#38bdf8; text-align:left; margin-bottom:12px;">🏫 Associated School Organizers, Exam Modes &amp; Settlement Manager</h3>
+    <h3 style="color:#38bdf8; text-align:left; margin-bottom:12px;">🏫 Associated School Organizers, Exam Modes, Exam Dates &amp; Settlement Manager</h3>
     <div style="overflow-x: auto;">
       <table style="width: 100%; border-collapse: collapse; text-align: left; font-size: 13px;">
         <thead>
           <tr style="border-bottom: 2px solid #334155; color: #94a3b8;">
             <th style="padding:10px;">Org Code, School &amp; Mode</th>
+            <th style="padding:10px;">Exam Date</th>
             <th style="padding:10px;">Coordinator &amp; Payout UPI</th>
             <th style="padding:10px;">Reg (Online/Cash)</th>
-            <th style="padding:10px;">Direct Comm. (15%)</th>
-            <th style="padding:10px;">Referral Comm. (5%)</th>
+            <th style="padding:10px;">Commissions (15% Dir / 5% Ref)</th>
             <th style="padding:10px;">Net Cash Settlement</th>
             <th style="padding:10px;">UTR / Status</th>
             <th style="padding:10px;">Action / Payout / Chat</th>
@@ -195,7 +191,7 @@
   <!-- 3. SCHOOL-WISE RANKING (DUAL-COLUMN SPLIT GRID: CLASS 1 TO 6 & CLASS 7 TO 12) -->
   <div class="card-box" style="border: 1px solid #facc15;">
     <h3 style="color:#facc15; text-align:left; margin-bottom:6px;">🏆 School-Wise Dual-Column Split Rankings (Class 1–12)</h3>
-    <p style="font-size:12px; color:#94a3b8; margin:0 0 12px 0;">Split view: <strong>Class 1 to 6</strong> (Left) and <strong>Class 7 to 12</strong> (Right).</p>
+    <p style="font-size:12px; color:#94a3b8; margin:0 0 12px 0;">All Schools Combined shows overall top students across all schools; selecting a school shows that school's top students. Split view: <strong>Class 1 to 6</strong> (Left) and <strong>Class 7 to 12</strong> (Right).</p>
     <div style="margin-bottom:15px;">
       <select id="ranking-school-select" onchange="loadSchoolRankings()" style="min-width: 250px; background:#020617; color:#fff; border:1px solid #475569; padding:8px; border-radius:6px;">
         <option value="ALL">🏫 All Schools Combined</option>
@@ -254,6 +250,6 @@
   </div>
 </div>
 
-<script src="central.js?v=30"></script>
+<script src="central.js?v=31"></script>
 </body>
 </html>
