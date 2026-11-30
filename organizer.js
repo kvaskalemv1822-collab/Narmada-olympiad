@@ -81,6 +81,10 @@ function markLatestMessagesSeen() {
       border: 1px solid #fef08a !important;
       font-weight: 900 !important;
     }
+    #org-chat-panel-header,
+    #org-chat-panel-header * {
+      animation: none !important;
+    }
   `;
   document.head.appendChild(style);
 })();
@@ -629,23 +633,18 @@ function updateUnreadChatBadges(count) {
     document.getElementById("org-chat-panel-header") ||
     document.querySelector("#organizer-support-chat-section .chat-panel-header");
 
-  if (headerBadge) {
+  [headerBadge, panelBadge].forEach(badge => {
+    if (!badge) return;
     if (unreadChatCount > 0) {
-      headerBadge.textContent = String(unreadChatCount);
-      headerBadge.classList.remove("hidden");
-      headerBadge.classList.add("blink-badge");
+      badge.textContent = String(unreadChatCount);
+      badge.classList.remove("hidden");
+      badge.classList.add("blink-badge");
     } else {
-      headerBadge.textContent = "0";
-      headerBadge.classList.add("hidden");
-      headerBadge.classList.remove("blink-badge");
+      badge.textContent = "0";
+      badge.classList.add("hidden");
+      badge.classList.remove("blink-badge");
     }
-  }
-
-  if (panelBadge) {
-    panelBadge.textContent = "0";
-    panelBadge.classList.add("hidden");
-    panelBadge.classList.remove("blink-badge");
-  }
+  });
 
   if (headerChatBtn) {
     if (unreadChatCount > 0) {
@@ -668,6 +667,7 @@ document.addEventListener("DOMContentLoaded", () => {
   removeGuideNearLogin();
   removeTermsNearLogout();
   bindPrincipalCheckboxListener();
+  document.getElementById("org-result-ranking-box")?.classList.add("hidden");
   localStorage.removeItem("nvmso_org_pass");
   updateUnreadChatBadges(0);
   fetchGlobalConfigAndNotice();
@@ -738,12 +738,12 @@ function fetchGlobalConfigAndNotice() {
           noticeBanner?.classList.add("hidden");
         }
 
+        document.getElementById("org-result-ranking-box")?.classList.add("hidden");
         if (portalConfig.isResultDeclared) {
-          document.getElementById("org-result-ranking-box")?.classList.remove("hidden");
           syncPrincipalApprovalAfterExamResult(getOrgCodeUpper(), latestStudentsCache);
-          renderRankingTableFromStudents(latestStudentsCache);
-        } else {
-          document.getElementById("org-result-ranking-box")?.classList.add("hidden");
+        }
+        if (latestStudentsCache.length) {
+          renderStudentRosterRows(latestStudentsCache);
         }
       }
     })
@@ -909,6 +909,7 @@ window.handleOrganizerRegister = function () {
 function loadDashboardView() {
   document.getElementById("org-auth-section")?.classList.add("hidden");
   document.getElementById("org-view")?.classList.remove("hidden");
+  document.getElementById("org-result-ranking-box")?.classList.add("hidden");
   removeTermsNearLogout();
   bindPrincipalCheckboxListener();
 
@@ -1287,77 +1288,106 @@ function normalizeFinancialsForDisplay(rawFin, backendSettled, codeKey) {
   };
 }
 
-function getClassSortValue(studentClass) {
-  const match = String(studentClass ?? "").match(/\d+/);
-  return match ? Number(match[0]) : 999;
+function getStudentNumericScore(student) {
+  const hasAttempt =
+    student?.examCompleted === true ||
+    student?.examSubmitted === true ||
+    (student?.score !== undefined && student?.score !== null && String(student.score).trim() !== "");
+  if (!hasAttempt) return -1;
+  const parsed = parseFloat(student?.score);
+  return Number.isNaN(parsed) ? 0 : parsed;
 }
 
-function renderRankingTableFromStudents(studentsList) {
-  const rankBox = document.getElementById("org-result-ranking-box");
-  const rankContainer = document.getElementById("org-ranking-content");
-  if (!rankBox || !rankContainer) return;
-
-  if (!portalConfig?.isResultDeclared) {
-    rankBox.classList.add("hidden");
-    return;
-  }
-
-  rankBox.classList.remove("hidden");
-  const completed = (studentsList || []).filter(
-    s => s.examCompleted || (s.score !== undefined && s.score !== null && String(s.score).trim() !== "")
-  );
-
-  completed.sort((a, b) => {
-    const classDiff = getClassSortValue(a.studentClass) - getClassSortValue(b.studentClass);
-    if (classDiff !== 0) return classDiff;
-    return (parseFloat(b.score) || 0) - (parseFloat(a.score) || 0);
+function arrangeStudentsByRank(studentsList) {
+  const list = Array.isArray(studentsList) ? [...studentsList] : [];
+  list.sort((a, b) => {
+    const scoreA = getStudentNumericScore(a);
+    const scoreB = getStudentNumericScore(b);
+    if (scoreB !== scoreA) return scoreB - scoreA;
+    const pctA = parseFloat(a?.percentage) || 0;
+    const pctB = parseFloat(b?.percentage) || 0;
+    if (pctB !== pctA) return pctB - pctA;
+    return String(a?.studentName || "").localeCompare(String(b?.studentName || ""));
   });
 
-  if (!completed.length) {
-    rankContainer.innerHTML = `<p style="color:#94a3b8; margin:0;">No completed exam records found yet.</p>`;
+  let currentRank = 0;
+  let prevScore = null;
+  return list.map((s, index) => {
+    const sc = getStudentNumericScore(s);
+    if (sc < 0) {
+      return { ...s, rankNumber: null };
+    }
+    if (prevScore === null || sc !== prevScore) {
+      currentRank = index + 1;
+      prevScore = sc;
+    }
+    return { ...s, rankNumber: currentRank };
+  });
+}
+
+function renderStudentRosterRows(studentsList) {
+  const container = document.getElementById("student-roster-rows");
+  if (!container) return;
+
+  document.getElementById("org-result-ranking-box")?.classList.add("hidden");
+
+  if (!Array.isArray(studentsList) || !studentsList.length) {
+    container.innerHTML =
+      `<tr><td colspan="7" style="text-align:center; color:#64748b; padding:15px;">No students registered.</td></tr>`;
     return;
   }
 
-  let rankHtml = `
-    <div style="overflow-x:auto;">
-      <table style="width:100%; border-collapse: collapse; font-size: 13px; color: #fff; text-align:left;">
-        <thead>
-          <tr style="background:#1e293b; color:#cbd5e1;">
-            <th style="padding:8px;">Rank</th>
-            <th style="padding:8px;">Student Name</th>
-            <th style="padding:8px;">Roll No</th>
-            <th style="padding:8px;">Class</th>
-            <th style="padding:8px; text-align:right;">Marks / Percentage</th>
-          </tr>
-        </thead>
-        <tbody>
-  `;
+  const resultDeclared = !!(portalConfig?.isResultDeclared || currentOrg?.resultDeclared);
+  const rowsToRender = resultDeclared ? arrangeStudentsByRank(studentsList) : studentsList;
+  const orgMode = normalizeMode(currentOrg?.examMode, "");
 
-  completed.forEach((s, idx) => {
-    const scoreVal = parseFloat(s.score) || 0;
-    const maxMarks = getConfiguredTotalMarks(s);
-    const pctVal =
-      s.percentage !== undefined && s.percentage !== null && String(s.percentage).trim() !== ""
-        ? s.percentage
-        : maxMarks > 0
-        ? ((scoreVal / maxMarks) * 100).toFixed(2)
-        : "0.00";
-    const classLabel = String(s.studentClass || "-").trim().toLowerCase().startsWith("class")
-      ? String(s.studentClass).trim()
-      : `Class ${String(s.studentClass || "-").trim()}`;
+  container.innerHTML = "";
+  rowsToRender.forEach(s => {
+    const isApproved = s.paymentStatus === "Approved" || s.paymentVerified === true;
+    const utrInfo = s.utrNumber
+      ? `<br><code style="color:#facc15; font-size:11px;">UTR: ${escapeHtml(s.utrNumber)}</code>`
+      : "";
 
-    rankHtml += `
-      <tr style="border-bottom:1px solid #1e293b;">
-        <td style="padding:8px; color:#facc15; font-weight:700;">#${idx + 1}</td>
-        <td style="padding:8px;"><strong>${escapeHtml(s.studentName || "-")}${getSubjectBadge(s)}</strong></td>
-        <td style="padding:8px;"><code style="color:#38bdf8;">${escapeHtml(s.rollNumber || "-")}</code></td>
-        <td style="padding:8px;">${escapeHtml(classLabel)}</td>
-        <td style="padding:8px; text-align:right;"><strong style="color:#4ade80;">${scoreVal}/${maxMarks}</strong> <span style="color:#38bdf8;">(${escapeHtml(pctVal)}%)</span></td>
+    const rankBadge =
+      resultDeclared && s.rankNumber
+        ? `<span style="display:inline-block; background:#facc15; color:#090d16; font-size:10px; font-weight:900; padding:1px 6px; border-radius:4px; margin-right:6px;">#${s.rankNumber}</span>`
+        : "";
+
+    let marksDisplay = `<span style="color:#94a3b8; font-size:11px;">Exam Pending</span>`;
+    if (s.examCompleted || (s.score !== undefined && s.score !== null && s.score !== "")) {
+      const scoreVal = parseFloat(s.score) || 0;
+      const totalVal = getConfiguredTotalMarks(s);
+      const pctVal =
+        s.percentage !== undefined && s.percentage !== null && s.percentage !== ""
+          ? s.percentage
+          : totalVal > 0
+          ? ((scoreVal / totalVal) * 100).toFixed(2)
+          : 0;
+      marksDisplay = `<strong style="color:#4ade80;">${scoreVal}/${totalVal}</strong> <br><span style="color:#38bdf8; font-size:11px;">${escapeHtml(pctVal)}%</span>`;
+    }
+
+    const rawStId = String(s.studentId || s.id || "").trim();
+    const rowMode = normalizeMode(s.examMode, orgMode);
+    const modeLabel = rowMode ? rowMode.toUpperCase() : "Select Application Mode";
+    let actionCell = `<span style="color:#4ade80; font-weight:bold;">Approved</span>`;
+    if (!isApproved && String(s.paymentMode || "").toLowerCase() === "offline") {
+      actionCell = `<button type="button" onclick="approveStudentCashEntry('${escapeJsSingle(rawStId)}')" style="background:#10b981; color:#fff; padding:5px 10px; font-size:11px; border-radius:4px; border:none; cursor:pointer;">💸 Approve Cash</button>`;
+    } else if (!isApproved) {
+      actionCell = `<span style='color:#f59e0b; font-size:11px;'>Awaiting UTR</span>`;
+    }
+
+    container.innerHTML += `
+      <tr style="border-bottom: 1px solid #1e293b;">
+        <td style="padding:10px;">${rankBadge}<strong>${escapeHtml(s.studentName)}${getSubjectBadge(s)}</strong></td>
+        <td style="padding:10px;"><code style="color:#38bdf8;">${escapeHtml(s.rollNumber)}</code></td>
+        <td style="padding:10px;">Class ${escapeHtml(s.studentClass)}</td>
+        <td style="padding:10px;"><span style="color:${rowMode === "offline" ? "#fbbf24" : rowMode === "online" ? "#38bdf8" : "#94a3b8"}; font-weight:700;">${escapeHtml(modeLabel)}</span></td>
+        <td style="padding:10px;">${marksDisplay}</td>
+        <td style="padding:10px;"><span style="color:${isApproved ? "#4ade80" : "#f59e0b"}; font-weight:bold;">${escapeHtml(s.paymentStatus || "Pending")}</span>${utrInfo}</td>
+        <td style="padding:10px;">${actionCell}</td>
       </tr>
     `;
   });
-
-  rankContainer.innerHTML = rankHtml + `</tbody></table></div>`;
 }
 
 function fetchRegisteredStudentsList() {
@@ -1399,8 +1429,6 @@ function fetchRegisteredStudentsList() {
         syncPrincipalApprovalAfterExamResult(orgCodeKey, studentsList);
       }
 
-      renderRankingTableFromStudents(studentsList);
-
       if (data.financials) {
         const adminUpi = data.adminUpiId || portalConfig.adminUpiId || "narmada@upi";
         const fin = normalizeFinancialsForDisplay(data.financials, !!data.isSettled, orgCodeKey);
@@ -1416,56 +1444,7 @@ function fetchRegisteredStudentsList() {
         renderDynamicFinancialAction(fin.netPayableToNvms, fin.refComm, fin.isSettled, adminUpi);
       }
 
-      if (!studentsList.length) {
-        container.innerHTML =
-          `<tr><td colspan="7" style="text-align:center; color:#64748b; padding:15px;">No students registered.</td></tr>`;
-        return;
-      }
-
-      container.innerHTML = "";
-      const orgMode = normalizeMode(currentOrg?.examMode, "");
-
-      studentsList.forEach(s => {
-        const isApproved = s.paymentStatus === "Approved" || s.paymentVerified === true;
-        const utrInfo = s.utrNumber
-          ? `<br><code style="color:#facc15; font-size:11px;">UTR: ${escapeHtml(s.utrNumber)}</code>`
-          : "";
-
-        let marksDisplay = `<span style="color:#94a3b8; font-size:11px;">Exam Pending</span>`;
-        if (s.examCompleted || (s.score !== undefined && s.score !== null && s.score !== "")) {
-          const scoreVal = parseFloat(s.score) || 0;
-          const totalVal = getConfiguredTotalMarks(s);
-          const pctVal =
-            s.percentage !== undefined && s.percentage !== null && s.percentage !== ""
-              ? s.percentage
-              : totalVal > 0
-              ? ((scoreVal / totalVal) * 100).toFixed(2)
-              : 0;
-          marksDisplay = `<strong style="color:#4ade80;">${scoreVal}/${totalVal}</strong> <br><span style="color:#38bdf8; font-size:11px;">${escapeHtml(pctVal)}%</span>`;
-        }
-
-        const rawStId = String(s.studentId || s.id || "").trim();
-        const rowMode = normalizeMode(s.examMode, orgMode);
-        const modeLabel = rowMode ? rowMode.toUpperCase() : "Select Application Mode";
-        let actionCell = `<span style="color:#4ade80; font-weight:bold;">Approved</span>`;
-        if (!isApproved && String(s.paymentMode || "").toLowerCase() === "offline") {
-          actionCell = `<button type="button" onclick="approveStudentCashEntry('${escapeJsSingle(rawStId)}')" style="background:#10b981; color:#fff; padding:5px 10px; font-size:11px; border-radius:4px; border:none; cursor:pointer;">💸 Approve Cash</button>`;
-        } else if (!isApproved) {
-          actionCell = `<span style='color:#f59e0b; font-size:11px;'>Awaiting UTR</span>`;
-        }
-
-        container.innerHTML += `
-          <tr style="border-bottom: 1px solid #1e293b;">
-            <td style="padding:10px;"><strong>${escapeHtml(s.studentName)}${getSubjectBadge(s)}</strong></td>
-            <td style="padding:10px;"><code style="color:#38bdf8;">${escapeHtml(s.rollNumber)}</code></td>
-            <td style="padding:10px;">Class ${escapeHtml(s.studentClass)}</td>
-            <td style="padding:10px;"><span style="color:${rowMode === "offline" ? "#fbbf24" : rowMode === "online" ? "#38bdf8" : "#94a3b8"}; font-weight:700;">${escapeHtml(modeLabel)}</span></td>
-            <td style="padding:10px;">${marksDisplay}</td>
-            <td style="padding:10px;"><span style="color:${isApproved ? "#4ade80" : "#f59e0b"}; font-weight:bold;">${escapeHtml(s.paymentStatus || "Pending")}</span>${utrInfo}</td>
-            <td style="padding:10px;">${actionCell}</td>
-          </tr>
-        `;
-      });
+      renderStudentRosterRows(studentsList);
     })
     .catch(() => {});
 }
