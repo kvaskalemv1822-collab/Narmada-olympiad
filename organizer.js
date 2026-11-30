@@ -2,14 +2,33 @@ const SERVER_URL = "https://nvmso-backend.onrender.com";
 const ORG_TOKEN_KEY = "nvmso_org_token";
 const ORG_SEEN_CHAT_STORAGE_KEY = "nvmso_org_seen_chat_map";
 
-let orgToken = sessionStorage.getItem(ORG_TOKEN_KEY) || "";
+let orgToken = sessionStorage.getItem(ORG_TOKEN_KEY) || localStorage.getItem(ORG_TOKEN_KEY) || "";
 let currentOrg = null;
 let portalConfig = {};
 let autoRefreshTimer = null;
+let orgSyncInFlight = false;
 let latestStudentsCache = [];
 let seenIncomingChatIds = new Set();
 let unreadChatCount = 0;
 let latestLoadedMessages = [];
+let lastOrgChatFingerprint = "";
+
+function updateOrgSyncStamp() {
+  const bar = document.getElementById("org-live-sync-bar");
+  const stamp = document.getElementById("org-last-sync-time");
+  if (bar && currentOrg) bar.classList.remove("hidden");
+  if (stamp) {
+    const now = new Date();
+    stamp.textContent = `Last synced: ${now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`;
+  }
+}
+
+function isUserTypingInOrgForm() {
+  const active = document.activeElement;
+  if (!active) return false;
+  const tag = String(active.tagName || "").toUpperCase();
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+}
 
 function getOrgSeenChatMap() {
   try {
@@ -197,9 +216,9 @@ function applyExamDateConstraints(savedDateStr = "") {
 
   const candidate = String(savedDateStr || dateInput.value || "").trim();
   if (candidate && candidate >= minAllowed) {
-    dateInput.value = candidate;
+    if (document.activeElement !== dateInput) dateInput.value = candidate;
   } else if (candidate && candidate < minAllowed) {
-    dateInput.value = "";
+    if (document.activeElement !== dateInput) dateInput.value = "";
   }
 
   if (noteEl) {
@@ -271,6 +290,7 @@ window.saveOrganizerExamDate = function () {
   fetch(`${SERVER_URL}/api/organizer/update_profile`, {
     method: "POST",
     headers: getOrgHeaders(true),
+    cache: "no-store",
     body: JSON.stringify(profilePayload)
   })
     .then(async res => {
@@ -287,6 +307,7 @@ window.saveOrganizerExamDate = function () {
       } else {
         alert(`✅ Exam date (${chosenDate}) set locally; backend note: ${data?.message || "saved"}`);
       }
+      refreshOrganizerNow();
     })
     .catch(() => {
       alert(`✅ Exam date (${chosenDate}) saved on panel.`);
@@ -301,8 +322,8 @@ function getOrgCodeUpper(orgObj = currentOrg) {
 
 function getSavedUpi(codeKey) {
   const k = String(codeKey || getOrgCodeUpper()).trim().toUpperCase();
-  const fromPayoutInput = (document.getElementById("payout-upi-input")?.value || "").trim();
-  const fromProfileInput = (document.getElementById("org-upi-input")?.value || "").trim();
+  const fromPayoutInput = (document.getElementById("payout-upi-input")?.value || document.getElementById("org-payout-req-upi")?.value || "").trim();
+  const fromProfileInput = (document.getElementById("org-upi-input")?.value || document.getElementById("org-payout-upi")?.value || "").trim();
   const fromObj = String(currentOrg?.upiId || currentOrg?.payoutUpi || "").trim();
   const fromLocal = k ? String(localStorage.getItem(`nvmso_org_upi_${k}`) || "").trim() : "";
   return fromPayoutInput || fromProfileInput || fromObj || fromLocal || "";
@@ -325,8 +346,8 @@ function persistUpiEverywhere(upiVal, codeKey = getOrgCodeUpper()) {
 
 function syncUpiInputs(upiVal, forceOverwrite = false) {
   const clean = String(upiVal || "").trim();
-  const profileInput = document.getElementById("org-upi-input");
-  const payoutInput = document.getElementById("payout-upi-input");
+  const profileInput = document.getElementById("org-upi-input") || document.getElementById("org-payout-upi");
+  const payoutInput = document.getElementById("payout-upi-input") || document.getElementById("org-payout-req-upi");
   const statusEl = document.getElementById("org-upi-status-text");
   const activeNoteEl = document.getElementById("payout-active-upi-note");
 
@@ -413,11 +434,11 @@ function syncPrincipalApprovalAfterExamResult(codeKey = getOrgCodeUpper(), stude
 }
 
 function updatePrincipalPermissionUi(isApproved, noteText = "") {
-  const permChk = document.getElementById("principal-perm-checkbox");
+  const permChk = document.getElementById("principal-perm-checkbox") || document.getElementById("org-principal-approved");
   const statusEl = document.getElementById("principal-perm-status");
   const approved = !!isApproved;
 
-  if (permChk) {
+  if (permChk && document.activeElement !== permChk) {
     permChk.checked = approved;
     permChk.disabled = false;
   }
@@ -616,6 +637,7 @@ function handleUnauthorizedSession() {
   orgToken = "";
   currentOrg = null;
   sessionStorage.removeItem(ORG_TOKEN_KEY);
+  localStorage.removeItem(ORG_TOKEN_KEY);
   localStorage.removeItem("nvmso_org_code");
   localStorage.removeItem("nvmso_org_pass");
   alert("🔒 Session expired or invalid. Please login again.");
@@ -663,6 +685,33 @@ window.focusNvmsNoticeBanner = function () {
   window.openOrganizerChatFromHeader();
 };
 
+async function runOrgLiveSyncCycle(force = false) {
+  if (!force && (document.hidden || orgSyncInFlight)) return;
+  if (!currentOrg || !orgToken) return;
+  orgSyncInFlight = true;
+  try {
+    await Promise.all([
+      fetchGlobalConfigAndNotice(),
+      fetchRegisteredStudentsList(),
+      fetchOrganizerChatMessages(true)
+    ]);
+    updateOrgSyncStamp();
+  } catch (_) {
+  } finally {
+    orgSyncInFlight = false;
+  }
+}
+
+window.refreshOrganizerNow = async function () {
+  await runOrgLiveSyncCycle(true);
+};
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && currentOrg && orgToken) {
+    runOrgLiveSyncCycle(true);
+  }
+});
+
 document.addEventListener("DOMContentLoaded", () => {
   removeGuideNearLogin();
   removeTermsNearLogout();
@@ -673,16 +722,15 @@ document.addEventListener("DOMContentLoaded", () => {
   fetchGlobalConfigAndNotice();
 
   const savedOrgCode = (localStorage.getItem("nvmso_org_code") || "").trim().toUpperCase();
-  if (savedOrgCode) {
-    const codeInput = document.getElementById("org-code-input");
-    if (codeInput) codeInput.value = savedOrgCode;
+  const codeInput = document.getElementById("org-code-input") || document.getElementById("org-login-code");
+  if (savedOrgCode && codeInput) {
+    codeInput.value = savedOrgCode;
   }
 
   if (savedOrgCode && orgToken) {
     currentOrg = mergeServerOrgProfile({}, savedOrgCode);
     loadDashboardView();
-    fetchRegisteredStudentsList();
-    fetchOrganizerChatMessages(true);
+    runOrgLiveSyncCycle(true);
   }
 });
 
@@ -702,6 +750,7 @@ function applyPortalFeeLabels() {
   const activeMode = normalizeMode(
     currentOrg?.examMode ||
     document.getElementById("org-exam-mode-select")?.value ||
+    document.getElementById("org-exam-mode")?.value ||
     ""
   );
   const feeEl = document.getElementById("current-applicable-fee");
@@ -722,17 +771,19 @@ function applyPortalFeeLabels() {
 }
 
 function fetchGlobalConfigAndNotice() {
-  fetch(`${SERVER_URL}/api/portal/config`)
+  return fetch(`${SERVER_URL}/api/portal/config`, { cache: "no-store" })
     .then(res => res.json())
     .then(data => {
       if (data && data.status === "success") {
         portalConfig = data.config || {};
         applyPortalFeeLabels();
 
-        const noticeBanner = document.getElementById("admin-notice-banner");
+        const noticeTextVal = String(portalConfig.broadcastNotice || "").trim();
+        const noticeBanner = document.getElementById("admin-notice-banner") || document.getElementById("org-broadcast-banner");
         const noticeText = document.getElementById("notice-text");
-        if (portalConfig.broadcastNotice && noticeBanner && noticeText) {
-          noticeText.textContent = portalConfig.broadcastNotice;
+        if (noticeTextVal && noticeBanner) {
+          if (noticeText) noticeText.textContent = noticeTextVal;
+          else noticeBanner.textContent = `📢 ${noticeTextVal}`;
           noticeBanner.classList.remove("hidden");
         } else {
           noticeBanner?.classList.add("hidden");
@@ -769,6 +820,16 @@ window.switchOrgTab = function (tabName) {
   removeGuideNearLogin();
 };
 
+window.switchOrgAuthTab = function (tabName) {
+  const panels = {
+    login: document.getElementById("org-login-panel"),
+    register: document.getElementById("org-register-panel"),
+    recover: document.getElementById("org-recover-panel")
+  };
+  Object.values(panels).forEach(p => p?.classList.add("hidden"));
+  panels[tabName]?.classList.remove("hidden");
+};
+
 window.logoutOrganizerSession = function () {
   if (autoRefreshTimer) {
     clearInterval(autoRefreshTimer);
@@ -777,17 +838,24 @@ window.logoutOrganizerSession = function () {
   orgToken = "";
   currentOrg = null;
   sessionStorage.removeItem(ORG_TOKEN_KEY);
+  localStorage.removeItem(ORG_TOKEN_KEY);
   localStorage.removeItem("nvmso_org_code");
   localStorage.removeItem("nvmso_org_pass");
   location.reload();
 };
 
+window.logoutOrganizer = window.logoutOrganizerSession;
+
 window.verifyOrgLogin = async () => {
-  const code = document.getElementById("org-code-input")?.value.trim().toUpperCase() || "";
-  const passInputEl = document.getElementById("org-pass-input");
-  const password = passInputEl?.value.trim() || "";
+  const codeInputEl = document.getElementById("org-code-input") || document.getElementById("org-login-code");
+  const passInputEl = document.getElementById("org-pass-input") || document.getElementById("org-login-pass");
+  const msgEl = document.getElementById("org-auth-msg");
+
+  const code = (codeInputEl?.value || "").trim().toUpperCase();
+  const password = (passInputEl?.value || "").trim();
   if (!code || !password) {
-    alert("⚠️ Please enter credentials.");
+    if (msgEl) msgEl.textContent = "⚠️ Please enter credentials.";
+    else alert("⚠️ Please enter credentials.");
     return;
   }
 
@@ -795,6 +863,7 @@ window.verifyOrgLogin = async () => {
     const res = await fetch(`${SERVER_URL}/api/organizer/login`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      cache: "no-store",
       body: JSON.stringify({ orgCode: code, password: password })
     });
     const response = await res.json();
@@ -804,27 +873,32 @@ window.verifyOrgLogin = async () => {
       orgToken = d.orgToken || "";
       if (orgToken) {
         sessionStorage.setItem(ORG_TOKEN_KEY, orgToken);
+        localStorage.setItem(ORG_TOKEN_KEY, orgToken);
       }
       currentOrg = mergeServerOrgProfile(d, code);
       localStorage.setItem("nvmso_org_code", code);
       localStorage.removeItem("nvmso_org_pass");
       if (passInputEl) passInputEl.value = "";
+      if (msgEl) msgEl.textContent = "";
       loadDashboardView();
-      fetchRegisteredStudentsList();
-      fetchOrganizerChatMessages(true);
+      await runOrgLiveSyncCycle(true);
     } else {
-      alert("❌ " + (response?.message || "Access Denied! Check Organizer Code or Password."));
+      const errMsg = response?.message || "Access Denied! Check Organizer Code or Password.";
+      if (msgEl) msgEl.textContent = "❌ " + errMsg;
+      else alert("❌ " + errMsg);
     }
   } catch (err) {
     alert("❌ Server connection error. Please try again.");
   }
 };
 
+window.loginOrganizer = window.verifyOrgLogin;
+
 window.handleForgotPassword = async () => {
-  const orgCode = document.getElementById("forgot-org-code")?.value.trim().toUpperCase() || "";
-  const mobile = document.getElementById("forgot-mobile")?.value.trim() || "";
-  const pin = document.getElementById("forgot-pin")?.value.trim() || "";
-  const newPassword = document.getElementById("forgot-new-pass")?.value.trim() || "";
+  const orgCode = (document.getElementById("forgot-org-code")?.value || document.getElementById("org-rec-code")?.value || "").trim().toUpperCase();
+  const mobile = (document.getElementById("forgot-mobile")?.value || document.getElementById("org-rec-contact")?.value || "").trim();
+  const pin = (document.getElementById("forgot-pin")?.value || document.getElementById("org-rec-pin")?.value || "").trim();
+  const newPassword = (document.getElementById("forgot-new-pass")?.value || document.getElementById("org-rec-newpass")?.value || "").trim();
 
   if (!orgCode || !mobile || !pin) {
     alert("⚠️ Please enter Organizer Code, Mobile Number, and 6-digit PIN.");
@@ -839,6 +913,7 @@ window.handleForgotPassword = async () => {
     const res = await fetch(`${SERVER_URL}/api/organizer/recover_password`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      cache: "no-store",
       body: JSON.stringify({
         orgCode: orgCode,
         contact: mobile,
@@ -851,14 +926,11 @@ window.handleForgotPassword = async () => {
     if (data && data.status === "success") {
       if (data.password) {
         alert(`✅ Verified! Your Password is: ${data.password}`);
-        document.getElementById("org-code-input").value = orgCode;
-        document.getElementById("org-pass-input").value = data.password;
       } else {
         alert("✅ Password updated successfully! You can now log in with your new password.");
-        document.getElementById("org-code-input").value = orgCode;
-        document.getElementById("org-pass-input").value = newPassword || "";
       }
       switchOrgTab("login");
+      switchOrgAuthTab("login");
     } else {
       alert("❌ " + (data?.message || "Invalid Organizer Code, Mobile Number, or PIN!"));
     }
@@ -867,10 +939,12 @@ window.handleForgotPassword = async () => {
   }
 };
 
+window.recoverOrganizerPassword = window.handleForgotPassword;
+
 window.handleOrganizerRegister = function () {
-  const pin = document.getElementById("new-org-pin")?.value.trim() || "";
-  const termsChecked = document.getElementById("org-terms-check")?.checked;
-  if (!termsChecked) {
+  const pin = (document.getElementById("new-org-pin")?.value || document.getElementById("org-reg-pin")?.value || "").trim();
+  const termsEl = document.getElementById("org-terms-check");
+  if (termsEl && !termsEl.checked) {
     alert("⚠️ Please accept Terms & Conditions.");
     return;
   }
@@ -880,17 +954,18 @@ window.handleOrganizerRegister = function () {
   }
 
   const payload = {
-    name: document.getElementById("new-org-name")?.value.trim() || "",
-    schoolName: document.getElementById("new-org-school")?.value.trim() || "",
-    contact: document.getElementById("new-org-contact")?.value.trim() || "",
-    password: document.getElementById("new-org-pass")?.value.trim() || "",
+    name: (document.getElementById("new-org-name")?.value || document.getElementById("org-reg-name")?.value || "").trim(),
+    schoolName: (document.getElementById("new-org-school")?.value || document.getElementById("org-reg-school")?.value || "").trim(),
+    contact: (document.getElementById("new-org-contact")?.value || document.getElementById("org-reg-contact")?.value || "").trim(),
+    password: (document.getElementById("new-org-pass")?.value || document.getElementById("org-reg-pass")?.value || "").trim(),
     pin: pin,
-    refCode: document.getElementById("new-org-ref")?.value.trim().toUpperCase() || ""
+    refCode: (document.getElementById("new-org-ref")?.value || document.getElementById("org-reg-ref")?.value || "").trim().toUpperCase()
   };
 
   fetch(`${SERVER_URL}/api/organizer/register`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
+    cache: "no-store",
     body: JSON.stringify(payload)
   })
     .then(res => res.json())
@@ -898,7 +973,9 @@ window.handleOrganizerRegister = function () {
       if (data && data.status === "success") {
         alert(`🎉 Account Created! Code: ${data.orgCode}`);
         switchOrgTab("login");
-        document.getElementById("org-code-input").value = data.orgCode;
+        switchOrgAuthTab("login");
+        const codeInp = document.getElementById("org-code-input") || document.getElementById("org-login-code");
+        if (codeInp) codeInp.value = data.orgCode;
       } else {
         alert("❌ Error: " + (data?.message || "Registration failed"));
       }
@@ -906,9 +983,13 @@ window.handleOrganizerRegister = function () {
     .catch(() => alert("❌ Network error while creating account."));
 };
 
+window.registerOrganizer = window.handleOrganizerRegister;
+
 function loadDashboardView() {
   document.getElementById("org-auth-section")?.classList.add("hidden");
+  document.getElementById("org-auth-wrapper")?.classList.add("hidden");
   document.getElementById("org-view")?.classList.remove("hidden");
+  document.getElementById("org-dashboard")?.classList.remove("hidden");
   document.getElementById("org-result-ranking-box")?.classList.add("hidden");
   removeTermsNearLogout();
   bindPrincipalCheckboxListener();
@@ -916,7 +997,9 @@ function loadDashboardView() {
   const orgCodeKey = getOrgCodeUpper();
   const schoolNameEl = document.getElementById("display-school-name");
   const orgCodeEl = document.getElementById("display-org-code");
-  const modeSelect = document.getElementById("org-exam-mode-select");
+  const welcomeTitle = document.getElementById("org-welcome-title");
+  const metaSub = document.getElementById("org-meta-sub");
+  const modeSelect = document.getElementById("org-exam-mode-select") || document.getElementById("org-exam-mode");
   const activeMode = normalizeMode(currentOrg?.examMode, "");
 
   const localPerm = orgCodeKey ? localStorage.getItem(`nvmso_org_perm_${orgCodeKey}`) === "true" : false;
@@ -926,16 +1009,11 @@ function loadDashboardView() {
 
   if (schoolNameEl) schoolNameEl.textContent = currentOrg.schoolName || "Associated School";
   if (orgCodeEl) orgCodeEl.textContent = orgCodeKey;
-  if (modeSelect) {
-    if (activeMode) {
-      modeSelect.value = activeMode;
-    } else {
-      const placeholderOpt = Array.from(modeSelect.options).find(o => o.value === "");
-      if (placeholderOpt) {
-        placeholderOpt.textContent = "Select Application Mode";
-      }
-      modeSelect.value = "";
-    }
+  if (welcomeTitle) welcomeTitle.textContent = currentOrg.schoolName || `School Coordinator (${orgCodeKey})`;
+  if (metaSub) metaSub.textContent = `Org Code: ${orgCodeKey} | Coordinator: ${currentOrg.name || "Coordinator"}`;
+
+  if (modeSelect && document.activeElement !== modeSelect) {
+    modeSelect.value = activeMode;
   }
   applyExamDateConstraints(currentOrg.examDate || "");
 
@@ -952,15 +1030,150 @@ function loadDashboardView() {
   persistUpiEverywhere(activeUpi, orgCodeKey);
   syncUpiInputs(activeUpi, true);
   applyPortalFeeLabels();
+  updateOrgSyncStamp();
 
   if (!autoRefreshTimer) {
     autoRefreshTimer = setInterval(() => {
-      fetchGlobalConfigAndNotice();
-      fetchRegisteredStudentsList();
-      fetchOrganizerChatMessages(true);
-    }, 15000);
+      runOrgLiveSyncCycle(false);
+    }, 4500);
   }
 }
+
+window.saveOrganizerProfile = async function () {
+  if (!currentOrg || !orgToken) {
+    alert("🔒 Valid coordinator session required! Please login again.");
+    return;
+  }
+  const orgCodeKey = getOrgCodeUpper();
+  const modeVal = normalizeMode(
+    (document.getElementById("org-exam-mode")?.value || document.getElementById("org-exam-mode-select")?.value || ""),
+    currentOrg.examMode
+  );
+  const upiVal = (document.getElementById("org-payout-upi")?.value || document.getElementById("org-upi-input")?.value || getSavedUpi(orgCodeKey)).trim();
+  const sigVal = (document.getElementById("org-signature")?.value || "").trim();
+  const permEl = document.getElementById("org-principal-approved") || document.getElementById("principal-perm-checkbox");
+  const permVal = permEl ? !!permEl.checked : !!currentOrg.principalApproved;
+
+  if (upiVal) persistUpiEverywhere(upiVal, orgCodeKey);
+  if (modeVal) {
+    currentOrg.examMode = modeVal;
+    if (orgCodeKey) localStorage.setItem(`nvmso_org_mode_${orgCodeKey}`, modeVal);
+  }
+  currentOrg.principalApproved = permVal;
+  if (orgCodeKey) localStorage.setItem(`nvmso_org_perm_${orgCodeKey}`, String(permVal));
+
+  const feedback = document.getElementById("org-profile-feedback");
+  try {
+    const res = await fetch(`${SERVER_URL}/api/organizer/update_profile`, {
+      method: "POST",
+      headers: getOrgHeaders(true),
+      cache: "no-store",
+      body: JSON.stringify({
+        orgCode: orgCodeKey,
+        examMode: modeVal,
+        examDate: currentOrg.examDate || "",
+        principalApproved: permVal,
+        principal_approved: permVal,
+        upiId: upiVal,
+        payoutUpi: upiVal,
+        signature: sigVal
+      })
+    });
+    if (res.status === 401) {
+      handleUnauthorizedSession();
+      return;
+    }
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.status === "success") {
+      if (feedback) {
+        feedback.textContent = "✅ Settings saved and synced.";
+        feedback.style.color = "#4ade80";
+      }
+      await runOrgLiveSyncCycle(true);
+    } else if (feedback) {
+      feedback.textContent = "❌ " + (data?.message || "Failed to save settings.");
+      feedback.style.color = "#f87171";
+    }
+  } catch (_) {
+    if (feedback) {
+      feedback.textContent = "❌ Network error while saving settings.";
+      feedback.style.color = "#f87171";
+    }
+  }
+};
+
+window.submitOrganizerSettlement = async function () {
+  if (!currentOrg || !orgToken) return;
+  const orgCodeKey = getOrgCodeUpper();
+  const utrNumber = (document.getElementById("org-settle-utr")?.value || "").trim();
+  const amount = Number(document.getElementById("org-settle-amount")?.value || 0);
+  const msgEl = document.getElementById("org-settle-msg");
+
+  if (!utrNumber || amount <= 0) {
+    if (msgEl) {
+      msgEl.textContent = "⚠️ Enter valid UTR and amount.";
+      msgEl.style.color = "#facc15";
+    }
+    return;
+  }
+
+  try {
+    const res = await fetch(`${SERVER_URL}/api/organizer/submit_settlement`, {
+      method: "POST",
+      headers: getOrgHeaders(true),
+      cache: "no-store",
+      body: JSON.stringify({ orgCode: orgCodeKey, utrNumber, amount })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.status === "success") {
+      if (msgEl) {
+        msgEl.textContent = "✅ Settlement submitted for Central approval.";
+        msgEl.style.color = "#4ade80";
+      }
+      await runOrgLiveSyncCycle(true);
+    } else if (msgEl) {
+      msgEl.textContent = "❌ " + (data?.message || "Settlement failed.");
+      msgEl.style.color = "#f87171";
+    }
+  } catch (_) {}
+};
+
+window.requestOrganizerPayout = async function () {
+  if (!currentOrg || !orgToken) return;
+  const orgCodeKey = getOrgCodeUpper();
+  const upiId = (document.getElementById("org-payout-req-upi")?.value || document.getElementById("payout-upi-input")?.value || getSavedUpi(orgCodeKey)).trim();
+  const amount = Number(document.getElementById("org-payout-req-amount")?.value || document.getElementById("payout-amount-input")?.value || 0);
+  const msgEl = document.getElementById("org-payout-msg");
+
+  if (!upiId || !upiId.includes("@") || amount <= 0) {
+    if (msgEl) {
+      msgEl.textContent = "⚠️ Enter valid UPI ID and payout amount.";
+      msgEl.style.color = "#facc15";
+    }
+    return;
+  }
+
+  persistUpiEverywhere(upiId, orgCodeKey);
+  try {
+    const res = await fetch(`${SERVER_URL}/api/organizer/request_payout`, {
+      method: "POST",
+      headers: getOrgHeaders(true),
+      cache: "no-store",
+      body: JSON.stringify({ orgCode: orgCodeKey, upiId, amount })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.status === "success") {
+      if (msgEl) {
+        msgEl.textContent = "✅ Payout request submitted.";
+        msgEl.style.color = "#4ade80";
+      }
+      await runOrgLiveSyncCycle(true);
+    } else if (msgEl) {
+      msgEl.textContent = "❌ " + (data?.message || "Payout request failed.");
+      msgEl.style.color = "#f87171";
+    }
+  } catch (_) {}
+};
 
 window.updateExamMode = function (val) {
   if (!currentOrg) return;
@@ -992,6 +1205,7 @@ window.updateExamMode = function (val) {
   fetch(`${SERVER_URL}/api/organizer/update_profile`, {
     method: "POST",
     headers: getOrgHeaders(true),
+    cache: "no-store",
     body: JSON.stringify({
       orgCode: orgCodeKey,
       examMode: cleanMode,
@@ -1081,6 +1295,7 @@ window.saveOrganizerUpi = function () {
   fetch(`${SERVER_URL}/api/organizer/update_profile`, {
     method: "POST",
     headers: getOrgHeaders(true),
+    cache: "no-store",
     body: JSON.stringify(profilePayload)
   })
     .then(async res => {
@@ -1154,6 +1369,7 @@ window.togglePrincipalPermission = function (isChecked) {
   fetch(`${SERVER_URL}/api/organizer/update_profile`, {
     method: "POST",
     headers: getOrgHeaders(true),
+    cache: "no-store",
     body: JSON.stringify(profilePayload)
   })
     .then(async res => {
@@ -1326,7 +1542,7 @@ function arrangeStudentsByRank(studentsList) {
 }
 
 function renderStudentRosterRows(studentsList) {
-  const container = document.getElementById("student-roster-rows");
+  const container = document.getElementById("student-roster-rows") || document.getElementById("org-students-rows");
   if (!container) return;
 
   document.getElementById("org-result-ranking-box")?.classList.add("hidden");
@@ -1390,14 +1606,52 @@ function renderStudentRosterRows(studentsList) {
   });
 }
 
+function renderOrgFinancialCards(fin, adminUpi) {
+  const cardsEl = document.getElementById("org-financial-cards");
+  const settleInfo = document.getElementById("org-settlement-info");
+  const payoutInfo = document.getElementById("org-payout-info");
+
+  if (settleInfo) {
+    settleInfo.innerHTML = `Net Cash Payable to NVMSO: <strong style="color:#f87171;">₹${fin.netPayableToNvms}</strong> | Admin UPI: <code style="color:#facc15;">${escapeHtml(adminUpi)}</code>`;
+  }
+  if (payoutInfo) {
+    payoutInfo.innerHTML = `Available Referral Commission: <strong style="color:#4ade80;">₹${fin.refComm}</strong> | Direct Commission: <strong>₹${fin.directComm}</strong>`;
+  }
+
+  if (!cardsEl) return;
+  cardsEl.innerHTML = `
+    <div style="background:#020617; border:1px solid #334155; padding:12px; border-radius:8px;">
+      <div style="font-size:11px; color:#94a3b8;">Approved Registrations</div>
+      <div style="font-size:18px; font-weight:800; color:#38bdf8;">${fin.approvedRegistrations}</div>
+    </div>
+    <div style="background:#020617; border:1px solid #334155; padding:12px; border-radius:8px;">
+      <div style="font-size:11px; color:#94a3b8;">Cash Held</div>
+      <div style="font-size:18px; font-weight:800; color:#facc15;">₹${fin.cashHeld}</div>
+    </div>
+    <div style="background:#020617; border:1px solid #334155; padding:12px; border-radius:8px;">
+      <div style="font-size:11px; color:#94a3b8;">Online Collected</div>
+      <div style="font-size:18px; font-weight:800; color:#38bdf8;">₹${fin.onlineCollected}</div>
+    </div>
+    <div style="background:#020617; border:1px solid #334155; padding:12px; border-radius:8px;">
+      <div style="font-size:11px; color:#94a3b8;">Direct Comm (15%)</div>
+      <div style="font-size:18px; font-weight:800; color:#4ade80;">₹${fin.directComm}</div>
+    </div>
+    <div style="background:#020617; border:1px solid #334155; padding:12px; border-radius:8px;">
+      <div style="font-size:11px; color:#94a3b8;">Referral Comm (5%)</div>
+      <div style="font-size:18px; font-weight:800; color:#c084fc;">₹${fin.refComm}</div>
+    </div>
+  `;
+}
+
 function fetchRegisteredStudentsList() {
-  const container = document.getElementById("student-roster-rows");
-  if (!container || !currentOrg || !orgToken) return;
+  const container = document.getElementById("student-roster-rows") || document.getElementById("org-students-rows");
+  if (!container || !currentOrg || !orgToken) return Promise.resolve();
   const orgCodeKey = getOrgCodeUpper();
 
-  fetch(`${SERVER_URL}/api/organizer/students`, {
+  return fetch(`${SERVER_URL}/api/organizer/students`, {
     method: "POST",
     headers: getOrgHeaders(true),
+    cache: "no-store",
     body: JSON.stringify({ orgCode: orgCodeKey })
   })
     .then(async res => {
@@ -1412,7 +1666,7 @@ function fetchRegisteredStudentsList() {
 
       if (data.organizer || data.orgProfile) {
         currentOrg = mergeServerOrgProfile(data.organizer || data.orgProfile, orgCodeKey);
-        const modeSelect = document.getElementById("org-exam-mode-select");
+        const modeSelect = document.getElementById("org-exam-mode-select") || document.getElementById("org-exam-mode");
         if (modeSelect && document.activeElement !== modeSelect) {
           modeSelect.value = normalizeMode(currentOrg.examMode, "");
         }
@@ -1435,11 +1689,16 @@ function fetchRegisteredStudentsList() {
 
         const totalRegsEl = document.getElementById("fin-total-regs");
         if (totalRegsEl) totalRegsEl.textContent = fin.approvedRegistrations;
-        document.getElementById("fin-cash-held").textContent = `₹${fin.cashHeld}`;
-        document.getElementById("fin-online-collected").textContent = `₹${fin.onlineCollected}`;
-        document.getElementById("fin-direct-comm").textContent = `₹${fin.directComm}`;
-        document.getElementById("fin-ref-comm").textContent = `₹${fin.refComm}`;
+        const cashEl = document.getElementById("fin-cash-held");
+        if (cashEl) cashEl.textContent = `₹${fin.cashHeld}`;
+        const onEl = document.getElementById("fin-online-collected");
+        if (onEl) onEl.textContent = `₹${fin.onlineCollected}`;
+        const dirEl = document.getElementById("fin-direct-comm");
+        if (dirEl) dirEl.textContent = `₹${fin.directComm}`;
+        const refEl = document.getElementById("fin-ref-comm");
+        if (refEl) refEl.textContent = `₹${fin.refComm}`;
 
+        renderOrgFinancialCards(fin, adminUpi);
         updateSettlementCardDisplay(fin.netPayableToNvms, fin.refComm, fin.isSettled);
         renderDynamicFinancialAction(fin.netPayableToNvms, fin.refComm, fin.isSettled, adminUpi);
       }
@@ -1465,7 +1724,7 @@ function renderDynamicFinancialAction(netPayable, refComm, isSettled, adminUpi) 
         ${upiHref ? `<a href="${upiHref}" style="background:#10b981; color:#fff; padding:10px 16px; border-radius:6px; text-decoration:none; font-size:12px; font-weight:700;">📲 Pay ₹${netPayable} via UPI</a>` : ""}
       </div>
     `;
-  } else {
+  } else if (document.activeElement?.id !== "payout-upi-input" && document.activeElement?.id !== "payout-amount-input") {
     actionContainer.innerHTML = `
       <div style="display:flex; flex-wrap:wrap; align-items:flex-end; gap:12px;">
         <div style="flex:1; min-width:240px;">
@@ -1507,6 +1766,7 @@ window.submitOrganizerPayoutRequest = function () {
   fetch(`${SERVER_URL}/api/organizer/request_payout`, {
     method: "POST",
     headers: getOrgHeaders(true),
+    cache: "no-store",
     body: JSON.stringify({
       orgCode: orgCodeKey,
       upiId: upiVal,
@@ -1524,6 +1784,7 @@ window.submitOrganizerPayoutRequest = function () {
       if (!data) return;
       if (data.status === "success") {
         alert(`✅ Payout request of ₹${amtVal} submitted to ${upiVal}.`);
+        runOrgLiveSyncCycle(true);
       } else {
         alert("⚠️ " + (data?.message || "Could not submit payout request."));
       }
@@ -1538,6 +1799,7 @@ window.approveStudentCashEntry = function (studentId) {
   fetch(`${SERVER_URL}/api/organizer/approve_cash`, {
     method: "POST",
     headers: getOrgHeaders(true),
+    cache: "no-store",
     body: JSON.stringify({ orgCode: orgCodeKey, studentId })
   })
     .then(async res => {
@@ -1550,7 +1812,7 @@ window.approveStudentCashEntry = function (studentId) {
     .then(data => {
       if (!data) return;
       if (data.status === "success") {
-        fetchRegisteredStudentsList();
+        runOrgLiveSyncCycle(true);
       } else {
         alert("⚠️ " + (data?.message || "Could not approve student entry."));
       }
@@ -1612,11 +1874,14 @@ function isOutgoingOrganizerMessage(msg) {
   return false;
 }
 
-function renderChatThread(msgs) {
-  const box = document.getElementById("organizer-chat-box");
+function renderChatThread(msgs, silentBackground = false) {
+  const box = document.getElementById("organizer-chat-box") || document.getElementById("org-chat-messages");
   if (!box) return;
 
   latestLoadedMessages = Array.isArray(msgs) ? msgs : [];
+  const fp = JSON.stringify(latestLoadedMessages.map((m, i) => [buildOrgChatMessageKey(m, i), m.message || m.text || m.query, m.isAdmin]));
+  if (silentBackground && fp === lastOrgChatFingerprint) return;
+  lastOrgChatFingerprint = fp;
 
   if (!latestLoadedMessages.length) {
     box.innerHTML = `<p style="color:#64748b; font-size:12px; text-align:center;">No messages yet. Send a message to NVMSO portal below.</p>`;
@@ -1629,6 +1894,7 @@ function renderChatThread(msgs) {
   const savedSeenKey = getSavedSeenLatestKey(orgCodeKey);
   const lastIdx = latestLoadedMessages.length - 1;
   const latestKey = buildOrgChatMessageKey(latestLoadedMessages[lastIdx], lastIdx);
+  const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 75;
 
   box.innerHTML = latestLoadedMessages
     .map((m, idx) => {
@@ -1678,11 +1944,13 @@ function renderChatThread(msgs) {
     }
   }
 
-  box.scrollTop = box.scrollHeight;
+  if (nearBottom || !silentBackground) {
+    box.scrollTop = box.scrollHeight;
+  }
 }
 
 async function fetchOrganizerChatMessages(silentBackground = false) {
-  const box = document.getElementById("organizer-chat-box");
+  const box = document.getElementById("organizer-chat-box") || document.getElementById("org-chat-messages");
   if (!box || !currentOrg || !orgToken) return;
   const orgCodeKey = getOrgCodeUpper();
 
@@ -1696,6 +1964,7 @@ async function fetchOrganizerChatMessages(silentBackground = false) {
       const res = await fetch(url, {
         method: "POST",
         headers: getOrgHeaders(true),
+        cache: "no-store",
         body: JSON.stringify({ orgCode: orgCodeKey })
       });
       if (res.status === 401) {
@@ -1712,7 +1981,7 @@ async function fetchOrganizerChatMessages(silentBackground = false) {
           : Array.isArray(data.chats)
           ? data.chats
           : [];
-        renderChatThread(msgs);
+        renderChatThread(msgs, silentBackground);
         return;
       }
     } catch {
@@ -1753,6 +2022,7 @@ async function postChatWithFallback(orgCodeKey, message, photoData) {
       const res = await fetch(url, {
         method: "POST",
         headers: getOrgHeaders(true),
+        cache: "no-store",
         body: JSON.stringify(payload)
       });
 
@@ -1785,10 +2055,10 @@ window.sendOrganizerQuery = async function () {
     return;
   }
 
-  const input = document.getElementById("organizer-chat-input");
+  const input = document.getElementById("organizer-chat-input") || document.getElementById("org-chat-input");
   const fileInput = document.getElementById("organizer-chat-file");
   const sendBtn = document.getElementById("btn-send-org-chat");
-  const feedbackEl = document.getElementById("organizer-chat-feedback");
+  const feedbackEl = document.getElementById("organizer-chat-feedback") || document.getElementById("org-chat-feedback");
 
   const message = (input?.value || "").trim();
   const file = fileInput?.files?.[0] || null;
@@ -1840,7 +2110,9 @@ window.sendOrganizerQuery = async function () {
       feedbackEl.textContent = "✅ Message sent to NVMSO portal.";
       feedbackEl.style.color = "#4ade80";
     }
+    lastOrgChatFingerprint = "";
     await fetchOrganizerChatMessages(false);
+    updateOrgSyncStamp();
   } else {
     if (feedbackEl) {
       feedbackEl.textContent = `❌ ${result?.message || "Could not send message."}`;
@@ -1848,3 +2120,5 @@ window.sendOrganizerQuery = async function () {
     }
   }
 };
+
+window.sendOrganizerChatMessage = window.sendOrganizerQuery;
