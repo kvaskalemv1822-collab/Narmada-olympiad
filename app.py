@@ -366,6 +366,52 @@ def _filter_questions_for_student(questions_list, student_data):
     return filtered
 
 
+def _build_student_answer_sheet_data(s_data: dict, all_questions_list: list, default_q_limit: int = 30):
+    submitted_answers = s_data.get("submittedAnswers")
+    answers_map = submitted_answers if isinstance(submitted_answers, dict) else {}
+
+    matched = _filter_questions_for_student(all_questions_list, s_data)
+    q_pool = matched if matched else all_questions_list
+    selected_q = q_pool[: max(1, min(300, int(default_q_limit or 30)))]
+
+    paper_items = []
+    responses_list = []
+
+    for idx, q in enumerate(selected_q, start=1):
+        q_id = str(q.get("id") or f"Q{idx}")
+        q_text = str(q.get("question") or q.get("questionText") or f"Question {idx}").strip()
+        opt_a = str(q.get("optionA") or "").strip()
+        opt_b = str(q.get("optionB") or "").strip()
+        opt_c = str(q.get("optionC") or "").strip()
+        opt_d = str(q.get("optionD") or "").strip()
+        correct_opt = str(q.get("correctOption") or q.get("answer") or "").strip().upper()
+        clicked_opt = str(answers_map.get(q_id) or "").strip().upper()
+
+        responses_list.append(clicked_opt)
+        paper_items.append({
+            "qNo": idx,
+            "id": q_id,
+            "question": q_text,
+            "questionText": q_text,
+            "subject": _display_subject_name(q.get("subject") or "General"),
+            "options": {
+                "A": opt_a,
+                "B": opt_b,
+                "C": opt_c,
+                "D": opt_d,
+            },
+            "optionA": opt_a,
+            "optionB": opt_b,
+            "optionC": opt_c,
+            "optionD": opt_d,
+            "correctOption": correct_opt,
+            "clickedOption": clicked_opt,
+            "isCorrect": bool(clicked_opt and correct_opt and clicked_opt == correct_opt),
+        })
+
+    return paper_items, answers_map, responses_list
+
+
 def _compute_subject_breakdown(eval_questions: list, answers_map: dict):
     grouped = {}
     ordered_keys = []
@@ -1034,15 +1080,33 @@ def admin_get_all_data():
         return jsonify({"status": "unauthorized", "message": "🔒 Admin token required!"}), 401
     try:
         _ensure_db()
+        cfg_doc = db.collection("settings").document("portal_config").get()
+        g_cfg = cfg_doc.to_dict() if cfg_doc.exists else {}
+        q_limit = max(1, min(300, int(g_cfg.get("totalQuestions") or g_cfg.get("questionCount") or 30)))
+
+        all_questions_list = []
+        for q_doc in db.collection("questions").stream():
+            qd = q_doc.to_dict() or {}
+            qd["id"] = q_doc.id
+            all_questions_list.append(qd)
+
         orgs = []
         for doc in db.collection("organizers").stream():
             orgs.append(_sanitize_org_profile(doc.id, doc.to_dict()))
+
         students = []
         for doc in db.collection("students").stream():
-            sd = doc.to_dict()
+            sd = doc.to_dict() or {}
+            paper_items, answers_map, responses_list = _build_student_answer_sheet_data(
+                sd, all_questions_list, default_q_limit=q_limit
+            )
             sd.pop("submittedAnswers", None)
             sd["id"] = doc.id
+            sd["questions"] = paper_items
+            sd["answers"] = answers_map
+            sd["responses"] = responses_list
             students.append(sd)
+
         return jsonify({"status": "success", "organizers": orgs, "students": students}), 200
     except Exception as e:
         return jsonify({"status": "error", "message": str(e)}), 500
