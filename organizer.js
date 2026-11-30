@@ -361,19 +361,49 @@ function extractPrincipalApprovalFlag(obj) {
   return undefined;
 }
 
-function enforceResultDeclaredUncheck(codeKey = getOrgCodeUpper()) {
+function hasCompletedExamForOrg(studentsList = latestStudentsCache) {
+  if (!Array.isArray(studentsList) || !studentsList.length) return false;
+  return studentsList.some(s => {
+    if (!s || typeof s !== "object") return false;
+    if (s.examCompleted === true || s.examSubmitted === true || s.isExamCompleted === true) {
+      return true;
+    }
+    const statusText = String(s.examStatus || "").trim().toLowerCase();
+    if (statusText === "completed" || statusText === "submitted" || statusText === "done") {
+      return true;
+    }
+    if (s.score !== undefined && s.score !== null && String(s.score).trim() !== "") {
+      return true;
+    }
+    return false;
+  });
+}
+
+function syncPrincipalApprovalAfterExamResult(codeKey = getOrgCodeUpper(), studentsList = latestStudentsCache) {
   const resultDeclared = !!(portalConfig?.isResultDeclared || currentOrg?.resultDeclared);
   if (!resultDeclared) return false;
 
+  const examDone = hasCompletedExamForOrg(studentsList);
+  if (!examDone) return false;
+
+  const autoUncheckKey = codeKey ? `nvmso_org_auto_unchecked_exam_${codeKey}` : "";
+  if (autoUncheckKey && localStorage.getItem(autoUncheckKey) === "true") {
+    return false;
+  }
+
+  if (autoUncheckKey) {
+    localStorage.setItem(autoUncheckKey, "true");
+  }
   if (currentOrg) {
     currentOrg.principalApproved = false;
   }
   if (codeKey) {
     localStorage.setItem(`nvmso_org_perm_${codeKey}`, "false");
   }
+
   updatePrincipalPermissionUi(
     false,
-    "Status: Auto-unchecked because result is declared (registration locked against fake entries)"
+    "Status: Auto-unchecked after result declaration (exam completed for this school; check manually to re-enable)"
   );
   return true;
 }
@@ -381,24 +411,21 @@ function enforceResultDeclaredUncheck(codeKey = getOrgCodeUpper()) {
 function updatePrincipalPermissionUi(isApproved, noteText = "") {
   const permChk = document.getElementById("principal-perm-checkbox");
   const statusEl = document.getElementById("principal-perm-status");
-  const resultDeclared = !!(portalConfig?.isResultDeclared || currentOrg?.resultDeclared);
-  const approved = resultDeclared ? false : !!isApproved;
+  const approved = !!isApproved;
 
   if (permChk) {
     permChk.checked = approved;
-    permChk.disabled = resultDeclared;
+    permChk.disabled = false;
   }
   if (statusEl) {
     if (noteText) {
       statusEl.textContent = noteText;
-    } else if (resultDeclared) {
-      statusEl.textContent = "Status: Auto-unchecked because result is declared";
     } else {
       statusEl.textContent = approved
         ? "Status: Principal authorization verified & saved"
         : "Status: Pending confirmation";
     }
-    statusEl.style.color = resultDeclared ? "#f87171" : approved ? "#4ade80" : "#94a3b8";
+    statusEl.style.color = approved ? "#4ade80" : "#94a3b8";
   }
 }
 
@@ -602,18 +629,23 @@ function updateUnreadChatBadges(count) {
     document.getElementById("org-chat-panel-header") ||
     document.querySelector("#organizer-support-chat-section .chat-panel-header");
 
-  [headerBadge, panelBadge].forEach(badge => {
-    if (!badge) return;
+  if (headerBadge) {
     if (unreadChatCount > 0) {
-      badge.textContent = String(unreadChatCount);
-      badge.classList.remove("hidden");
-      badge.classList.add("blink-badge");
+      headerBadge.textContent = String(unreadChatCount);
+      headerBadge.classList.remove("hidden");
+      headerBadge.classList.add("blink-badge");
     } else {
-      badge.textContent = "0";
-      badge.classList.add("hidden");
-      badge.classList.remove("blink-badge");
+      headerBadge.textContent = "0";
+      headerBadge.classList.add("hidden");
+      headerBadge.classList.remove("blink-badge");
     }
-  });
+  }
+
+  if (panelBadge) {
+    panelBadge.textContent = "0";
+    panelBadge.classList.add("hidden");
+    panelBadge.classList.remove("blink-badge");
+  }
 
   if (headerChatBtn) {
     if (unreadChatCount > 0) {
@@ -624,11 +656,7 @@ function updateUnreadChatBadges(count) {
   }
 
   if (panelChatHeader) {
-    if (unreadChatCount > 0) {
-      panelChatHeader.classList.add("org-chat-btn-blink");
-    } else {
-      panelChatHeader.classList.remove("org-chat-btn-blink");
-    }
+    panelChatHeader.classList.remove("org-chat-btn-blink");
   }
 }
 
@@ -712,7 +740,8 @@ function fetchGlobalConfigAndNotice() {
 
         if (portalConfig.isResultDeclared) {
           document.getElementById("org-result-ranking-box")?.classList.remove("hidden");
-          enforceResultDeclaredUncheck(getOrgCodeUpper());
+          syncPrincipalApprovalAfterExamResult(getOrgCodeUpper(), latestStudentsCache);
+          renderRankingTableFromStudents(latestStudentsCache);
         } else {
           document.getElementById("org-result-ranking-box")?.classList.add("hidden");
         }
@@ -909,9 +938,8 @@ function loadDashboardView() {
   }
   applyExamDateConstraints(currentOrg.examDate || "");
 
-  if (!enforceResultDeclaredUncheck(orgCodeKey)) {
-    updatePrincipalPermissionUi(!!isPermApproved);
-  }
+  updatePrincipalPermissionUi(!!isPermApproved);
+  syncPrincipalApprovalAfterExamResult(orgCodeKey, latestStudentsCache);
 
   const activeUpi = String(
     currentOrg?.upiId ||
@@ -1085,12 +1113,6 @@ window.togglePrincipalPermission = function (isChecked) {
   }
 
   const orgCodeKey = getOrgCodeUpper();
-  if (portalConfig?.isResultDeclared) {
-    enforceResultDeclaredUncheck(orgCodeKey);
-    alert("⚠️ Result is already declared. Verification checkbox stays unchecked to block fake registrations.");
-    return;
-  }
-
   const permChk = document.getElementById("principal-perm-checkbox");
   const resolvedChecked =
     typeof isChecked === "boolean"
@@ -1107,6 +1129,9 @@ window.togglePrincipalPermission = function (isChecked) {
   currentOrg.principalApproved = nextState;
   if (orgCodeKey) {
     localStorage.setItem(`nvmso_org_perm_${orgCodeKey}`, String(nextState));
+    if (nextState) {
+      localStorage.removeItem(`nvmso_org_auto_unchecked_exam_${orgCodeKey}`);
+    }
   }
   updatePrincipalPermissionUi(
     nextState,
@@ -1262,6 +1287,11 @@ function normalizeFinancialsForDisplay(rawFin, backendSettled, codeKey) {
   };
 }
 
+function getClassSortValue(studentClass) {
+  const match = String(studentClass ?? "").match(/\d+/);
+  return match ? Number(match[0]) : 999;
+}
+
 function renderRankingTableFromStudents(studentsList) {
   const rankBox = document.getElementById("org-result-ranking-box");
   const rankContainer = document.getElementById("org-ranking-content");
@@ -1273,20 +1303,61 @@ function renderRankingTableFromStudents(studentsList) {
   }
 
   rankBox.classList.remove("hidden");
-  const completed = (studentsList || []).filter(s => s.examCompleted);
-  completed.sort((a, b) => (parseFloat(b.score) || 0) - (parseFloat(a.score) || 0));
+  const completed = (studentsList || []).filter(
+    s => s.examCompleted || (s.score !== undefined && s.score !== null && String(s.score).trim() !== "")
+  );
+
+  completed.sort((a, b) => {
+    const classDiff = getClassSortValue(a.studentClass) - getClassSortValue(b.studentClass);
+    if (classDiff !== 0) return classDiff;
+    return (parseFloat(b.score) || 0) - (parseFloat(a.score) || 0);
+  });
 
   if (!completed.length) {
     rankContainer.innerHTML = `<p style="color:#94a3b8; margin:0;">No completed exam records found yet.</p>`;
     return;
   }
 
-  let rankHtml = `<table style="width:100%; border-collapse: collapse; font-size: 13px; color: #fff;"><thead><tr style="background:#1e293b;"><th style="padding:8px;">Rank</th><th style="padding:8px;">Name</th><th style="padding:8px; text-align:right;">Score</th></tr></thead><tbody>`;
+  let rankHtml = `
+    <div style="overflow-x:auto;">
+      <table style="width:100%; border-collapse: collapse; font-size: 13px; color: #fff; text-align:left;">
+        <thead>
+          <tr style="background:#1e293b; color:#cbd5e1;">
+            <th style="padding:8px;">Rank</th>
+            <th style="padding:8px;">Student Name</th>
+            <th style="padding:8px;">Roll No</th>
+            <th style="padding:8px;">Class</th>
+            <th style="padding:8px; text-align:right;">Marks / Percentage</th>
+          </tr>
+        </thead>
+        <tbody>
+  `;
+
   completed.forEach((s, idx) => {
+    const scoreVal = parseFloat(s.score) || 0;
     const maxMarks = getConfiguredTotalMarks(s);
-    rankHtml += `<tr style="border-bottom:1px solid #1e293b;"><td style="padding:8px; color:#facc15;">#${idx + 1}</td><td style="padding:8px;">${escapeHtml(s.studentName)}${getSubjectBadge(s)}</td><td style="padding:8px; text-align:right; color:#4ade80;">${escapeHtml(s.score || 0)}/${maxMarks}</td></tr>`;
+    const pctVal =
+      s.percentage !== undefined && s.percentage !== null && String(s.percentage).trim() !== ""
+        ? s.percentage
+        : maxMarks > 0
+        ? ((scoreVal / maxMarks) * 100).toFixed(2)
+        : "0.00";
+    const classLabel = String(s.studentClass || "-").trim().toLowerCase().startsWith("class")
+      ? String(s.studentClass).trim()
+      : `Class ${String(s.studentClass || "-").trim()}`;
+
+    rankHtml += `
+      <tr style="border-bottom:1px solid #1e293b;">
+        <td style="padding:8px; color:#facc15; font-weight:700;">#${idx + 1}</td>
+        <td style="padding:8px;"><strong>${escapeHtml(s.studentName || "-")}${getSubjectBadge(s)}</strong></td>
+        <td style="padding:8px;"><code style="color:#38bdf8;">${escapeHtml(s.rollNumber || "-")}</code></td>
+        <td style="padding:8px;">${escapeHtml(classLabel)}</td>
+        <td style="padding:8px; text-align:right;"><strong style="color:#4ade80;">${scoreVal}/${maxMarks}</strong> <span style="color:#38bdf8;">(${escapeHtml(pctVal)}%)</span></td>
+      </tr>
+    `;
   });
-  rankContainer.innerHTML = rankHtml + `</tbody></table>`;
+
+  rankContainer.innerHTML = rankHtml + `</tbody></table></div>`;
 }
 
 function fetchRegisteredStudentsList() {
@@ -1325,7 +1396,7 @@ function fetchRegisteredStudentsList() {
       applyExamDateConstraints(currentOrg?.examDate || "");
 
       if (portalConfig?.isResultDeclared) {
-        enforceResultDeclaredUncheck(orgCodeKey);
+        syncPrincipalApprovalAfterExamResult(orgCodeKey, studentsList);
       }
 
       renderRankingTableFromStudents(studentsList);
