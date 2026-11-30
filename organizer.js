@@ -111,12 +111,29 @@ function syncUpiInputs(upiVal, forceOverwrite = false) {
   }
 }
 
+function extractPrincipalApprovalFlag(obj) {
+  if (!obj || typeof obj !== "object") return undefined;
+  const val =
+    obj.principalApproved !== undefined
+      ? obj.principalApproved
+      : obj.principal_approved !== undefined
+      ? obj.principal_approved
+      : obj.isPrincipalApproved;
+  if (typeof val === "boolean") return val;
+  if (typeof val === "string") {
+    const low = val.trim().toLowerCase();
+    if (low === "true" || low === "1" || low === "approved" || low === "yes") return true;
+    if (low === "false" || low === "0" || low === "pending" || low === "no") return false;
+  }
+  return undefined;
+}
+
 function updatePrincipalPermissionUi(isApproved, noteText = "") {
   const permChk = document.getElementById("principal-perm-checkbox");
   const statusEl = document.getElementById("principal-perm-status");
   const approved = !!isApproved;
 
-  if (permChk && document.activeElement !== permChk) {
+  if (permChk) {
     permChk.checked = approved;
   }
   if (statusEl) {
@@ -129,6 +146,15 @@ function updatePrincipalPermissionUi(isApproved, noteText = "") {
     }
     statusEl.style.color = approved ? "#4ade80" : "#94a3b8";
   }
+}
+
+function bindPrincipalCheckboxListener() {
+  const permChk = document.getElementById("principal-perm-checkbox");
+  if (!permChk || permChk.dataset.boundChange === "1") return;
+  permChk.dataset.boundChange = "1";
+  permChk.addEventListener("change", () => {
+    window.togglePrincipalPermission(permChk.checked);
+  });
 }
 
 function getConfiguredTotalMarks(student) {
@@ -232,12 +258,10 @@ function mergeServerOrgProfile(serverOrg, fallbackCode) {
   const currentUpi = String(currentOrg?.upiId || currentOrg?.payoutUpi || "").trim();
   const resolvedUpi = serverUpi || currentUpi || localUpi;
 
+  const serverPerm = extractPrincipalApprovalFlag(serverOrg);
+  const currentPerm = extractPrincipalApprovalFlag(currentOrg);
   const resolvedPrincipalApproved =
-    typeof serverOrg?.principalApproved === "boolean"
-      ? serverOrg.principalApproved
-      : typeof currentOrg?.principalApproved === "boolean"
-      ? currentOrg.principalApproved
-      : localPerm;
+    serverPerm !== undefined ? serverPerm : currentPerm !== undefined ? currentPerm : localPerm;
 
   if (codeKey && resolvedUpi) {
     localStorage.setItem(`nvmso_org_upi_${codeKey}`, resolvedUpi);
@@ -277,6 +301,7 @@ function handleUnauthorizedSession() {
 
 document.addEventListener("DOMContentLoaded", () => {
   removeTermsNearLogout();
+  bindPrincipalCheckboxListener();
   localStorage.removeItem("nvmso_org_pass");
   fetchGlobalConfigAndNotice();
 
@@ -509,6 +534,7 @@ function loadDashboardView() {
   document.getElementById("org-auth-section")?.classList.add("hidden");
   document.getElementById("org-view")?.classList.remove("hidden");
   removeTermsNearLogout();
+  bindPrincipalCheckboxListener();
 
   const orgCodeKey = getOrgCodeUpper();
   const schoolNameEl = document.getElementById("display-school-name");
@@ -517,8 +543,8 @@ function loadDashboardView() {
   const activeMode = normalizeMode(currentOrg.examMode);
 
   const localPerm = orgCodeKey ? localStorage.getItem(`nvmso_org_perm_${orgCodeKey}`) === "true" : false;
-  const isPermApproved =
-    typeof currentOrg?.principalApproved === "boolean" ? currentOrg.principalApproved : localPerm;
+  const parsedCurrentPerm = extractPrincipalApprovalFlag(currentOrg);
+  const isPermApproved = parsedCurrentPerm !== undefined ? parsedCurrentPerm : localPerm;
   currentOrg.principalApproved = !!isPermApproved;
 
   if (schoolNameEl) schoolNameEl.textContent = currentOrg.schoolName || "Associated School";
@@ -572,6 +598,7 @@ window.updateExamMode = function (val) {
       orgCode: orgCodeKey,
       examMode: cleanMode,
       principalApproved: !!currentOrg.principalApproved,
+      principal_approved: !!currentOrg.principalApproved,
       upiId: upiIdVal,
       payoutUpi: upiIdVal
     })
@@ -647,6 +674,7 @@ window.saveOrganizerUpi = function () {
       orgCode: orgCodeKey,
       examMode: cleanMode,
       principalApproved: !!currentOrg.principalApproved,
+      principal_approved: !!currentOrg.principalApproved,
       upiId: upiIdVal,
       payoutUpi: upiIdVal
     })
@@ -681,9 +709,17 @@ window.togglePrincipalPermission = function (isChecked) {
     return;
   }
 
+  const permChk = document.getElementById("principal-perm-checkbox");
+  const resolvedChecked =
+    typeof isChecked === "boolean"
+      ? isChecked
+      : typeof isChecked?.target?.checked === "boolean"
+      ? isChecked.target.checked
+      : !!permChk?.checked;
+
   const orgCodeKey = getOrgCodeUpper();
   const prevState = !!currentOrg.principalApproved;
-  const nextState = !!isChecked;
+  const nextState = !!resolvedChecked;
   const upiIdVal = getSavedUpi(orgCodeKey);
   const cleanMode = normalizeMode(currentOrg.examMode);
 
@@ -703,6 +739,7 @@ window.togglePrincipalPermission = function (isChecked) {
       orgCode: orgCodeKey,
       examMode: cleanMode,
       principalApproved: nextState,
+      principal_approved: nextState,
       upiId: upiIdVal,
       payoutUpi: upiIdVal
     })
@@ -717,10 +754,9 @@ window.togglePrincipalPermission = function (isChecked) {
     .then(data => {
       if (!data) return;
       if (data.status === "success") {
-        const confirmedState =
-          typeof data.data?.principalApproved === "boolean"
-            ? data.data.principalApproved
-            : nextState;
+        const serverFlag =
+          extractPrincipalApprovalFlag(data.data) ?? extractPrincipalApprovalFlag(data);
+        const confirmedState = serverFlag !== undefined ? serverFlag : nextState;
         currentOrg.principalApproved = !!confirmedState;
         if (orgCodeKey) {
           localStorage.setItem(`nvmso_org_perm_${orgCodeKey}`, String(!!confirmedState));
