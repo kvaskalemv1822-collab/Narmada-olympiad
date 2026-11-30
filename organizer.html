@@ -17,6 +17,29 @@
       width: 100%;
       overflow-x: auto;
     }
+    .panel-status-static,
+    .panel-status-static * {
+      animation: none !important;
+    }
+    @keyframes nvmsOrgChatBlink {
+      0%, 100% {
+        background-color: #0284c7;
+        color: #ffffff;
+        box-shadow: 0 0 0 0 rgba(250, 204, 21, 0.9), 0 0 12px rgba(250, 204, 21, 0.85);
+        transform: scale(1);
+      }
+      50% {
+        background-color: #facc15;
+        color: #090d16;
+        box-shadow: 0 0 0 6px rgba(250, 204, 21, 0), 0 0 18px rgba(250, 204, 21, 1);
+        transform: scale(1.06);
+      }
+    }
+    .org-chat-btn-blink {
+      animation: nvmsOrgChatBlink 0.9s infinite ease-in-out !important;
+      border: 1px solid #fef08a !important;
+      font-weight: 900 !important;
+    }
   </style>
 </head>
 <body style="background:#0b0f19; padding:15px; color:#fff;">
@@ -134,14 +157,12 @@
   <div id="org-view" class="hidden" style="margin-top:20px;">
 
     <div class="card-box" style="display: flex; justify-content: space-between; align-items: center; background: #0f172a; padding: 12px 20px; border-radius: 10px; margin-bottom: 15px; border: 1px solid #334155;">
-      <div style="display:flex; align-items:center; gap:10px;">
-        <span style="font-size: 13px; color: #4ade80; font-weight: bold;">🟢 Panel Active &amp; Auto-Synced (Full Landscape Mode)</span>
-        <span id="nvms-notice-bell-wrap" class="wa-notif-wrap blink-badge hidden" title="New Message from NVMS Support" onclick="focusNvmsNoticeBanner()" style="cursor:pointer;">
-          🔔 <span id="nvms-notice-badge" class="wa-notif-badge">1</span>
-        </span>
+      <div class="panel-status-static" style="display:flex; align-items:center; gap:8px;">
+        <span style="display:inline-block; width:9px; height:9px; border-radius:50%; background:#4ade80;"></span>
+        <span style="font-size: 13px; color: #4ade80; font-weight: bold;">Panel Active &amp; Auto-Synced (Full Landscape Mode)</span>
       </div>
       <div style="display:flex; gap:10px; align-items:center;">
-        <button type="button" onclick="openOrganizerChatFromHeader()" class="wa-chat-header-btn" style="background: #0284c7; color: #fff; padding: 8px 14px; font-size: 12px; border-radius: 6px; border:none; font-weight:bold; cursor:pointer; position:relative;">
+        <button id="org-header-chat-btn" type="button" onclick="openOrganizerChatFromHeader()" class="wa-chat-header-btn" style="background: #0284c7; color: #fff; padding: 8px 14px; font-size: 12px; border-radius: 6px; border:none; font-weight:bold; cursor:pointer; position:relative;">
           💬 Chat Support
           <span id="header-chat-badge" class="wa-notif-badge hidden">0</span>
         </button>
@@ -289,7 +310,7 @@
 
     <!-- TEXT-MESSAGE STYLE SUPPORT CHAT BOX -->
     <div id="organizer-support-chat-section" class="card-box chat-panel-card" style="border: 1px solid #0284c7; margin-top: 15px; background: #020617;">
-      <div class="chat-panel-header" onclick="toggleOrganizerChatBox()">
+      <div id="org-chat-panel-header" class="chat-panel-header" onclick="toggleOrganizerChatBox()">
         <div style="display:flex; align-items:center; gap:10px;">
           <h3 style="color: #38bdf8; margin-bottom: 0; font-size: 16px;">💬 Direct Support Chat &amp; Payment Dispute Resolver</h3>
           <span id="panel-chat-badge" class="wa-notif-badge hidden">0</span>
@@ -313,6 +334,6 @@
   </div>
 </div>
 
-<script src="organizer.js?v=46"></script>
+<script src="organizer.js?v=47"></script>
 </body>
 </html>
