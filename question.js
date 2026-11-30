@@ -3,6 +3,9 @@ const ADMIN_TOKEN_KEY = "nvmso_admin_token";
 
 let cachedQuestionsList = [];
 let configuredExamQuestionCount = 30;
+let configuredExamDurationMinutes = 30;
+
+const SET_CODES = ["N", "V", "O"];
 
 function escapeHtml(str) {
   return String(str ?? "")
@@ -102,6 +105,10 @@ async function fetchConfiguredQuestionLimit() {
         configuredExamQuestionCount = cfgLimit;
         syncQuestionLimitLabels();
       }
+      const cfgMins = Number(data.config.examDurationMinutes || data.config.paperTimeLimit);
+      if (cfgMins > 0) {
+        configuredExamDurationMinutes = cfgMins;
+      }
     }
   } catch (_) {}
 }
@@ -136,9 +143,6 @@ window.addNewQuestionToBank = async () => {
   const cleanMarks = Number.isFinite(rawMarks) && rawMarks > 0 ? rawMarks : 1;
   const rawNeg = parseFloat(document.getElementById("q-negative-marking")?.value);
   const cleanNeg = Number.isFinite(rawNeg) && rawNeg > 0 ? rawNeg : 0;
-  const coordCode = String(document.getElementById("coordinator-code-input")?.value || "")
-    .trim()
-    .toUpperCase();
 
   const payload = {
     classRange: selectedClass,
@@ -154,8 +158,7 @@ window.addNewQuestionToBank = async () => {
     optionB: optB,
     optionC: optC,
     optionD: optD,
-    correctOption: document.getElementById("q-correct-opt")?.value || "A",
-    ...(coordCode ? { orgCode: coordCode, schoolCode: coordCode, coordinatorCode: coordCode } : {})
+    correctOption: document.getElementById("q-correct-opt")?.value || "A"
   };
 
   const submitBtn =
@@ -234,22 +237,13 @@ function normalizeClassKey(q) {
   return digits || raw;
 }
 
-function getCoordinatorCodeFromQuestion(q) {
-  return String(q.orgCode || q.schoolCode || q.coordinatorCode || "")
-    .trim()
-    .toUpperCase();
-}
-
 function getFilteredQuestionsList() {
   const classFilterVal = String(document.getElementById("filter-q-class")?.value || "ALL").trim();
   const subjectFilterVal = String(document.getElementById("filter-q-subject")?.value || "ALL")
     .trim()
     .toLowerCase();
-  const coordCodeVal = String(document.getElementById("coordinator-code-input")?.value || "")
-    .trim()
-    .toUpperCase();
 
-  const classAndSubjectFiltered = cachedQuestionsList.filter(q => {
+  return cachedQuestionsList.filter(q => {
     const qClassKey = normalizeClassKey(q);
     if (classFilterVal !== "ALL" && qClassKey !== classFilterVal) {
       return false;
@@ -262,17 +256,6 @@ function getFilteredQuestionsList() {
 
     return true;
   });
-
-  if (coordCodeVal) {
-    const coordMatched = classAndSubjectFiltered.filter(
-      q => getCoordinatorCodeFromQuestion(q) === coordCodeVal
-    );
-    if (coordMatched.length > 0) {
-      return coordMatched;
-    }
-  }
-
-  return classAndSubjectFiltered;
 }
 
 window.renderFilteredQuestionsPreview = function () {
@@ -284,7 +267,7 @@ window.renderFilteredQuestionsPreview = function () {
   if (countEl) countEl.textContent = listToShow.length;
 
   if (!listToShow.length) {
-    container.innerHTML = `<p style="color: #64748b; font-size: 13px; text-align: center;">No questions found for this class/subject/coordinator selection.</p>`;
+    container.innerHTML = `<p style="color: #64748b; font-size: 13px; text-align: center;">No questions found for this class selection.</p>`;
     return;
   }
 
@@ -292,7 +275,6 @@ window.renderFilteredQuestionsPreview = function () {
   listToShow.forEach((q, idx) => {
     const clsLabel = normalizeClassKey(q) ? `Class ${normalizeClassKey(q)}` : "N/A";
     const subLabel = q.subject || "General";
-    const qCoord = getCoordinatorCodeFromQuestion(q);
     const rawId = String(q.id || q.questionId || q._id || "");
     const safeJsId = escapeJsSingle(rawId);
     const qBody = q.questionText || q.question || "";
@@ -307,7 +289,7 @@ window.renderFilteredQuestionsPreview = function () {
     container.innerHTML += `
       <div style="background:#020617; border:1px solid #1e293b; padding:12px; border-radius:8px; margin-bottom:10px; font-size:12px; position:relative;">
         <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px; color:#38bdf8; margin-bottom:4px;">
-          <strong>#${idx + 1} | ${escapeHtml(clsLabel)} — ${escapeHtml(subLabel)}${qCoord ? ` [${escapeHtml(qCoord)}]` : ""}</strong>
+          <strong>#${idx + 1} | ${escapeHtml(clsLabel)} — ${escapeHtml(subLabel)}</strong>
           <div>
             <span style="color:#4ade80; font-weight:bold; margin-right:8px;">+${escapeHtml(qMarks)} Marks</span>
             <span style="color:#f87171; margin-right:10px;">Neg: -${escapeHtml(qNeg)}</span>
@@ -351,7 +333,34 @@ function getDeterministicShuffleOrder(length, setSlot, saltSeed) {
   return indices;
 }
 
-function buildSubjectContinuedShuffledQuestions(questionsForClass, subjectFilterVal, studentNumber, limit) {
+function getQuestionsForStudentClassAndStream(classKey, streamVal, subjectFilterVal) {
+  const clsNum = parseInt(classKey, 10);
+  const streamLow = String(streamVal || "").trim().toLowerCase();
+
+  return cachedQuestionsList.filter(q => {
+    const qClsKey = normalizeClassKey(q);
+    if (String(qClsKey) !== String(classKey)) {
+      return false;
+    }
+
+    if (clsNum >= 11 && clsNum <= 12 && streamLow) {
+      const qStream = String(q.stream || inferStreamFromSubject(qClsKey, q.subject || ""))
+        .trim()
+        .toLowerCase();
+      if (streamLow.includes("bio") && qStream !== "biology") return false;
+      if (streamLow.includes("math") && qStream !== "maths") return false;
+    }
+
+    if (subjectFilterVal && subjectFilterVal !== "ALL") {
+      const qSub = String(q.subject || "").trim().toLowerCase();
+      if (qSub !== subjectFilterVal.toLowerCase()) return false;
+    }
+
+    return true;
+  });
+}
+
+function buildSubjectContinuedShuffledQuestions(questionsForClass, setSlot, limit) {
   const subjectOrderList = [];
   const groupedBySubject = new Map();
 
@@ -364,21 +373,10 @@ function buildSubjectContinuedShuffledQuestions(questionsForClass, subjectFilter
     groupedBySubject.get(subName).push(q);
   });
 
-  if (subjectFilterVal !== "ALL") {
-    const targetLow = subjectFilterVal.toLowerCase();
-    const matched = subjectOrderList.filter(s => s.toLowerCase() === targetLow);
-    if (matched.length > 0) {
-      subjectOrderList.length = 0;
-      subjectOrderList.push(...matched);
-    }
-  }
-
-  const patternSlot = ((studentNumber - 1) % 3) + 1;
   const combined = [];
-
   subjectOrderList.forEach((subName, sIdx) => {
     const subItems = groupedBySubject.get(subName) || [];
-    const order = getDeterministicShuffleOrder(subItems.length, patternSlot, sIdx + 1);
+    const order = getDeterministicShuffleOrder(subItems.length, setSlot, sIdx + 1);
     order.forEach(idx => {
       combined.push(subItems[idx]);
     });
@@ -391,7 +389,66 @@ function buildSingleWatermarkMarkup() {
   return `<div class="nvmso-center-watermark">NVMSO</div>`;
 }
 
-function buildSeparateOmrPageMarkup(questionCount, classTitle, subjectTitle, coordCode, studentNumber, patternSlot) {
+function isOmrAllowedForClass(classKey) {
+  const num = parseInt(classKey, 10);
+  if (Number.isFinite(num) && (num === 1 || num === 2)) {
+    return false;
+  }
+  return true;
+}
+
+function buildRulesFirstPageMarkup(classTitle, coordCode, schoolName, setLetter, setCopyNum, totalQuestionsCount, totalMarks) {
+  const hasOmr = isOmrAllowedForClass(classTitle.replace(/\D/g, ""));
+  return `
+    <div class="nvmso-single-page rules-instruction-page">
+      ${buildSingleWatermarkMarkup()}
+      <div class="nvmso-page-content">
+        <div style="text-align: center; border-bottom: 2.5px solid #000; padding-bottom: 12px; margin-bottom: 16px;">
+          <h1 style="margin: 0; font-size: 22px; font-weight: 900; letter-spacing: 0.4px; text-transform: uppercase;">
+            Narmada Valley Maths and Science Olympiad
+          </h1>
+          <div style="margin-top: 8px; display: flex; justify-content: center; align-items: center; gap: 18px; flex-wrap: wrap;">
+            <span style="font-size: 20px; font-weight: 900; border: 2px solid #000; padding: 3px 14px; border-radius: 6px; letter-spacing: 1px;">
+              CODE: ${escapeHtml(coordCode)}
+            </span>
+            <span style="font-size: 20px; font-weight: 900; border: 2px solid #000; padding: 3px 14px; border-radius: 6px; background: #f1f5f9;">
+              SET: ${escapeHtml(setLetter)}
+            </span>
+          </div>
+          <div style="font-size: 12.5px; margin-top: 8px; font-weight: 700;">
+            ${escapeHtml(schoolName)} | <strong>${escapeHtml(classTitle)}</strong> | Copy #${setCopyNum} | Total Questions: <strong>${totalQuestionsCount}</strong> | Max Marks: <strong>${escapeHtml(totalMarks)}</strong> | Time: <strong>${configuredExamDurationMinutes} Mins</strong>
+          </div>
+        </div>
+
+        <div style="border: 1.5px solid #000; border-radius: 6px; padding: 10px 14px; margin-bottom: 16px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px 20px; font-size: 13px; font-weight: 700;">
+          <div>Student Name: ________________________________</div>
+          <div>Roll Number: _________________________________</div>
+          <div>Class &amp; Section: _____________________________</div>
+          <div>Candidate Signature: __________________________</div>
+        </div>
+
+        <div style="border: 2px solid #000; border-radius: 8px; padding: 16px 18px; background: rgba(255,255,255,0.92);">
+          <h3 style="margin: 0 0 10px 0; text-align: center; font-size: 16px; text-decoration: underline;">
+            परीक्षा के महत्वपूर्ण नियम एवं शर्तें (EXAM RULES &amp; INSTRUCTIONS)
+          </h3>
+          <ol style="margin: 0; padding-left: 20px; font-size: 13px; line-height: 1.75; font-weight: 600;">
+            <li>परीक्षा प्रारंभ होने से पहले प्रश्न-पत्र की सील या पृष्ठ न खोलें। निरीक्षक (Invigilator) के निर्देश पर ही प्रश्न-पत्र खोलें।</li>
+            <li>अपने प्रश्न-पत्र का <strong>Set Code (${escapeHtml(setLetter)})</strong> एवं <strong>Coordinator Code (${escapeHtml(coordCode)})</strong> ओ.एम.आर. शीट पर सही-सही जांच लें।</li>
+            <li>${hasOmr
+              ? "सभी उत्तर अगले पृष्ठ पर दी गई <strong>OMR SHEET</strong> में केवल नीले या काले बॉल-पॉइंट पेन (Blue/Black Ball Pen) से गोले को पूरा काला करके भरें।"
+              : "कक्षा 1 एवं 2 के विद्यार्थियों के लिए ओ.एम.आर. शीट नहीं है; सही विकल्प पर प्रश्न-पत्र में ही स्पष्ट निशान लगाएं।"}</li>
+            <li>एक प्रश्न के लिए केवल एक ही गोला भरें। एक से अधिक गोले भरने या काट-छांट (Whitener/Eraser) करने पर उत्तर अमान्य माना जाएगा।</li>
+            <li>सभी विषयों के प्रश्न क्रमवार दिए गए हैं। प्रत्येक प्रश्न के सामने उसके निर्धारित अंक (+Marks एवं यदि लागू हो तो -Negative Marks) अंकित हैं।</li>
+            <li>परीक्षा कक्ष में मोबाइल फोन, कैलकुलेटर, स्मार्ट वॉच या किसी भी प्रकार की अनुचित सामग्री पूर्णतः वर्जित है।</li>
+            <li>परीक्षा समाप्त होने पर OMR Sheet को बाईं ओर दी गई डॉटेड लाइन (<strong>Side Se Faadein</strong>) से सावधानीपूर्वक फाड़कर कक्ष निरीक्षक / NVMSO को जमा करें।</li>
+          </ol>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function buildSeparateOmrPageMarkup(questionCount, classTitle, coordCode, setLetter) {
   const rows = Array.from({ length: questionCount }, (_, i) => `
     <div class="omr-row">
       <span>Q${i + 1}</span>
@@ -407,56 +464,53 @@ function buildSeparateOmrPageMarkup(questionCount, classTitle, subjectTitle, coo
   return `
     <div class="nvmso-single-page omr-sheet-page">
       ${buildSingleWatermarkMarkup()}
-      <div class="nvmso-page-content">
-        <div style="border-bottom: 2px solid #000; padding-bottom: 8px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px;">
-          <div>
-            <h2 style="margin: 0; font-size: 17px;">OMR ANSWER SHEET — Narmada Valley Maths &amp; Science Olympiad (NVMSO)</h2>
-            <div style="font-size: 12px; margin-top: 3px;">
-              <strong>${escapeHtml(classTitle)}</strong> | Subject: <strong>${escapeHtml(subjectTitle)}</strong> | Set Slot: <strong>Set ${patternSlot} (Student #${studentNumber})</strong>${coordCode ? ` | Coordinator Code: <strong>${escapeHtml(coordCode)}</strong>` : ""}
+      <div class="nvmso-page-content omr-tear-wrapper">
+        <div class="omr-tear-strip">
+          ✂️ SIDE SE FAADEIN — NVMSO KO SUBMIT KAREIN (TEAR FROM HERE &amp; SUBMIT TO NVMSO)
+        </div>
+        <div class="omr-main-body">
+          <div style="text-align: center; border-bottom: 2.5px solid #000; padding-bottom: 10px; margin-bottom: 12px;">
+            <h1 style="margin: 0; font-size: 22px; font-weight: 900; letter-spacing: 1px;">NVMSO-2026</h1>
+            <div style="font-size: 13px; font-weight: 800; margin-top: 2px;">OMR ANSWER SHEET</div>
+            <div style="margin-top: 6px; display: flex; justify-content: center; align-items: center; gap: 16px; flex-wrap: wrap;">
+              <span style="font-size: 19px; font-weight: 900; border: 2px solid #000; padding: 2px 14px; border-radius: 6px;">
+                CODE: ${escapeHtml(coordCode)}
+              </span>
+              <span style="font-size: 19px; font-weight: 900; border: 2px solid #000; padding: 2px 14px; border-radius: 6px; background: #f1f5f9;">
+                SET: ${escapeHtml(setLetter)}
+              </span>
+              <span style="font-size: 14px; font-weight: 800;">
+                ${escapeHtml(classTitle)}
+              </span>
             </div>
           </div>
-          <div style="font-size: 12px; text-align: right;">
-            Student Name: ___________________<br>
-            Roll No: _________________________
+
+          <div style="border: 1.5px solid #000; border-radius: 6px; padding: 10px 12px; margin-bottom: 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px; font-size: 13px; font-weight: 700; background: rgba(255,255,255,0.95);">
+            <div>Student Name: _____________________________</div>
+            <div>Roll No: __________________________________</div>
+            <div>Student Sign: _____________________________</div>
+            <div>Invigilator Sign: _________________________</div>
           </div>
-        </div>
-        <div style="font-size: 11.5px; margin-bottom: 10px; font-weight: 600;">
-          Instructions: Darken only ONE bubble (A, B, C, or D) completely with a blue or black ballpoint pen.
-        </div>
-        <div class="omr-box">
-          <div class="omr-grid">${rows}</div>
+
+          <div style="font-size: 11.5px; font-weight: 700; margin-bottom: 6px;">
+            नोट: बाईं तरफ़ दी गई डॉटेड लाइन (Side Se Faadein) से OMR शीट फाड़कर NVMSO को जमा करें।
+          </div>
+
+          <div class="omr-box">
+            <div class="omr-grid">${rows}</div>
+          </div>
         </div>
       </div>
     </div>
   `;
 }
 
-function isOmrAllowedForClass(classKey) {
-  const num = parseInt(classKey, 10);
-  if (Number.isFinite(num) && (num === 1 || num === 2)) {
-    return false;
-  }
-  return true;
-}
-
-function buildStudentSetPagesMarkup(classKey, subjectFilterVal, questionsForClass, limit, coordCode, studentNumber) {
-  const paperQuestions = buildSubjectContinuedShuffledQuestions(
-    questionsForClass,
-    subjectFilterVal,
-    studentNumber,
-    limit
-  );
-  if (!paperQuestions.length) return "";
-
-  const patternSlot = ((studentNumber - 1) % 3) + 1;
+function buildQuestionPaperPageMarkup(paperQuestions, classTitle, coordCode, setLetter, setCopyNum) {
   const totalMarks = paperQuestions.reduce((sum, q) => sum + getQuestionMarks(q), 0);
-  const classTitle = classKey ? `Class ${classKey}` : "General Class";
-  const subjectTitle = subjectFilterVal === "ALL" ? "Subject-Wise Paper" : subjectFilterVal;
 
   const questionsHtml = paperQuestions
     .map((q, index) => {
       const qBody = q.questionText || q.question || "";
-      const qSub = q.subject || "General";
       const qMarks = getQuestionMarks(q);
       const qNeg = q.negativeMarking || 0;
       const optA = q.optionA ?? q.options?.A ?? "";
@@ -468,7 +522,7 @@ function buildStudentSetPagesMarkup(classKey, subjectFilterVal, questionsForClas
       <div style="margin-bottom: 13px; page-break-inside: avoid; break-inside: avoid;">
         <div style="font-weight: 700; margin-bottom: 4px; font-size: 13px;">
           Q${index + 1}. ${escapeHtml(qBody)}
-          <span style="font-size: 11px; font-weight: 600; color: #334155;">[${escapeHtml(qSub)} | +${escapeHtml(qMarks)}M${qNeg > 0 ? `, -${escapeHtml(qNeg)}M` : ""}]</span>
+          <span style="font-size: 11px; font-weight: 600; color: #334155;">[+${escapeHtml(qMarks)}M${qNeg > 0 ? `, -${escapeHtml(qNeg)}M` : ""}]</span>
         </div>
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 4px 16px; padding-left: 14px; font-size: 12.5px;">
           <div>(A) ${escapeHtml(optA)}</div>
@@ -481,95 +535,213 @@ function buildStudentSetPagesMarkup(classKey, subjectFilterVal, questionsForClas
     })
     .join("");
 
-  const paperPageHtml = `
+  return `
     <div class="nvmso-single-page question-paper-page">
       ${buildSingleWatermarkMarkup()}
       <div class="nvmso-page-content">
-        <div style="border-bottom: 2px solid #000; padding-bottom: 8px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px;">
-          <div>
-            <h2 style="margin: 0; font-size: 17px;">Narmada Valley Maths &amp; Science Olympiad (NVMSO)</h2>
-            <div style="font-size: 12px; margin-top: 3px;">
-              <strong>${escapeHtml(classTitle)}</strong> | Subject: <strong>${escapeHtml(subjectTitle)}</strong> | Set Slot: <strong>Set ${patternSlot} (Student #${studentNumber})</strong> | Questions: <strong>${paperQuestions.length}</strong> | Max Marks: <strong>${escapeHtml(totalMarks)}</strong>${coordCode ? ` | Coordinator Code: <strong>${escapeHtml(coordCode)}</strong>` : ""}
-            </div>
-          </div>
-          <div style="font-size: 12px; text-align: right;">
-            Candidate Name: ___________________<br>
-            Roll No: _________________________
+        <div style="text-align: center; border-bottom: 2.5px solid #000; padding-bottom: 10px; margin-bottom: 14px;">
+          <h2 style="margin: 0; font-size: 20px; font-weight: 900; text-transform: uppercase;">
+            Narmada Valley Maths and Science Olympiad
+          </h2>
+          <div style="margin-top: 6px; display: flex; justify-content: center; align-items: center; gap: 16px; flex-wrap: wrap;">
+            <span style="font-size: 18px; font-weight: 900; border: 2px solid #000; padding: 2px 12px; border-radius: 6px;">
+              CODE: ${escapeHtml(coordCode)}
+            </span>
+            <span style="font-size: 18px; font-weight: 900; border: 2px solid #000; padding: 2px 12px; border-radius: 6px; background: #f1f5f9;">
+              SET: ${escapeHtml(setLetter)}
+            </span>
+            <span style="font-size: 13px; font-weight: 800;">
+              ${escapeHtml(classTitle)} | Copy #${setCopyNum} | Questions: ${paperQuestions.length} | Max Marks: ${escapeHtml(totalMarks)}
+            </span>
           </div>
         </div>
         ${questionsHtml}
       </div>
     </div>
   `;
-
-  const omrPageHtml = isOmrAllowedForClass(classKey)
-    ? buildSeparateOmrPageMarkup(paperQuestions.length, classTitle, subjectTitle, coordCode, studentNumber, patternSlot)
-    : "";
-
-  return paperPageHtml + omrPageHtml;
 }
 
-window.printExamQuestionPaper = function () {
-  const classFilterVal = String(document.getElementById("filter-q-class")?.value || "ALL").trim();
-  const subjectFilterVal = String(document.getElementById("filter-q-subject")?.value || "ALL").trim();
+function buildCompleteStudentBundleMarkup(classKey, streamVal, subjectFilterVal, limit, coordCode, schoolName, setCopyNum) {
+  const classQuestions = getQuestionsForStudentClassAndStream(classKey, streamVal, subjectFilterVal);
+  if (!classQuestions.length) return "";
+
+  const slotIndex = (setCopyNum - 1) % 3;
+  const setLetter = SET_CODES[slotIndex];
+  const paperQuestions = buildSubjectContinuedShuffledQuestions(classQuestions, slotIndex + 1, limit);
+  if (!paperQuestions.length) return "";
+
+  const totalMarks = paperQuestions.reduce((sum, q) => sum + getQuestionMarks(q), 0);
+  const classTitle = classKey ? `Class ${classKey}` : "General Class";
+
+  const page1Rules = buildRulesFirstPageMarkup(
+    classTitle,
+    coordCode,
+    schoolName,
+    setLetter,
+    setCopyNum,
+    paperQuestions.length,
+    totalMarks
+  );
+
+  const page2Omr = isOmrAllowedForClass(classKey)
+    ? buildSeparateOmrPageMarkup(paperQuestions.length, classTitle, coordCode, setLetter)
+    : "";
+
+  const page3Questions = buildQuestionPaperPageMarkup(
+    paperQuestions,
+    classTitle,
+    coordCode,
+    setLetter,
+    setCopyNum
+  );
+
+  return page1Rules + page2Omr + page3Questions;
+}
+
+window.printExamQuestionPaper = async function () {
   const coordCode = String(document.getElementById("coordinator-code-input")?.value || "")
     .trim()
     .toUpperCase();
-  const setCount = Math.max(1, parseInt(document.getElementById("print-set-count")?.value || "3", 10) || 3);
-  const filtered = getFilteredQuestionsList();
-  const limit = Math.max(1, parseInt(configuredExamQuestionCount, 10) || 30);
 
-  if (!filtered.length) {
-    alert("⚠️ No questions available to print for the selected class, subject, or coordinator code.");
+  if (!coordCode) {
+    alert("❌ Paper print karne ke liye pehle Registered Coordinator Code (jaise NVMS911) daalein!");
+    document.getElementById("coordinator-code-input")?.focus();
     return;
   }
 
-  let paperMarkup = "";
+  const classFilterVal = String(document.getElementById("filter-q-class")?.value || "ALL").trim();
+  const subjectFilterVal = String(document.getElementById("filter-q-subject")?.value || "ALL").trim();
+  const limit = Math.max(1, parseInt(configuredExamQuestionCount, 10) || 30);
 
-  if (classFilterVal === "ALL") {
-    const groupedByClass = new Map();
-    filtered.forEach(q => {
-      const ck = normalizeClassKey(q) || "General";
-      if (!groupedByClass.has(ck)) groupedByClass.set(ck, []);
-      groupedByClass.get(ck).push(q);
-    });
-
-    const sortedClassKeys = Array.from(groupedByClass.keys()).sort((a, b) => {
-      const na = parseInt(a, 10);
-      const nb = parseInt(b, 10);
-      if (Number.isFinite(na) && Number.isFinite(nb)) return na - nb;
-      return String(a).localeCompare(String(b));
-    });
-
-    paperMarkup = sortedClassKeys
-      .map(ck => {
-        const clsQuestions = groupedByClass.get(ck) || [];
-        let block = "";
-        for (let st = 1; st <= setCount; st++) {
-          block += buildStudentSetPagesMarkup(ck, subjectFilterVal, clsQuestions, limit, coordCode, st);
-        }
-        return block;
-      })
-      .join("");
-  } else {
-    for (let st = 1; st <= setCount; st++) {
-      paperMarkup += buildStudentSetPagesMarkup(classFilterVal, subjectFilterVal, filtered, limit, coordCode, st);
-    }
+  const printBtn = document.getElementById("print-paper-btn");
+  const prevBtnHtml = printBtn ? printBtn.innerHTML : "";
+  if (printBtn) {
+    printBtn.disabled = true;
+    printBtn.textContent = "Verifying Coordinator & Students...";
   }
 
-  const sheetEl = document.getElementById("printable-paper-sheet");
-  const overlayEl = document.getElementById("print-preview-overlay");
-  const previewBodyEl = document.getElementById("print-preview-body");
+  try {
+    const res = await fetchWithRetry(
+      `${SERVER_URL}/api/admin/all_data`,
+      {
+        method: "POST",
+        headers: getAdminHeaders(true),
+        body: JSON.stringify({})
+      },
+      2,
+      2500
+    );
 
-  if (sheetEl) sheetEl.innerHTML = paperMarkup;
-  if (previewBodyEl) previewBodyEl.innerHTML = paperMarkup;
-  if (overlayEl) overlayEl.style.display = "block";
+    if (res.status === 401) {
+      alert("❌ Admin session required. Please login in Central Panel (central.html) first.");
+      return;
+    }
 
-  setTimeout(() => {
-    try {
-      window.print();
-    } catch (e) {}
-  }, 120);
+    const data = await res.json().catch(() => ({}));
+    if (data.status !== "success") {
+      alert("❌ Unable to verify coordinator data: " + (data.message || "Server error"));
+      return;
+    }
+
+    const organizers = Array.isArray(data.organizers) ? data.organizers : [];
+    const students = Array.isArray(data.students) ? data.students : [];
+
+    const matchedOrg = organizers.find(
+      o => String(o.code || o.orgCode || "").trim().toUpperCase() === coordCode
+    );
+
+    if (!matchedOrg) {
+      alert(`❌ Invalid Code: "${coordCode}" kisi bhi registered coordinator ka code nahi hai!`);
+      return;
+    }
+
+    const orgExamMode = String(matchedOrg.examMode || "").trim().toLowerCase();
+    if (orgExamMode !== "offline") {
+      alert(
+        `🚫 Print Blocked: Coordinator "${coordCode}" (${matchedOrg.schoolName || ""}) ka exam mode "${orgExamMode || "NOT SET"}" hai. Paper print sirf OFFLINE mode wale coordinator ke liye hi hoga!`
+      );
+      return;
+    }
+
+    let orgStudents = students.filter(
+      s => String(s.orgCode || s.schoolCode || "").trim().toUpperCase() === coordCode
+    );
+
+    if (classFilterVal !== "ALL") {
+      orgStudents = orgStudents.filter(s => {
+        const sCls = String(s.studentClass || s.class || "").replace(/\D/g, "");
+        return sCls === classFilterVal;
+      });
+    }
+
+    if (!orgStudents.length) {
+      alert(`⚠️ Coordinator "${coordCode}" ke liye koi registered student nahi mila!`);
+      return;
+    }
+
+    orgStudents.sort((a, b) => {
+      const ca = parseInt(String(a.studentClass || "0").replace(/\D/g, ""), 10) || 0;
+      const cb = parseInt(String(b.studentClass || "0").replace(/\D/g, ""), 10) || 0;
+      if (ca !== cb) return ca - cb;
+      const ra = parseInt(String(a.rollNumber || "0").replace(/\D/g, ""), 10) || 0;
+      const rb = parseInt(String(b.rollNumber || "0").replace(/\D/g, ""), 10) || 0;
+      return ra - rb;
+    });
+
+    const schoolName = matchedOrg.schoolName || coordCode;
+    let paperMarkup = "";
+    let generatedSetsCount = 0;
+
+    orgStudents.forEach((st, idx) => {
+      const stClassKey = String(st.studentClass || st.class || "").replace(/\D/g, "");
+      const stStream = String(st.stream || st.subject || "").trim();
+      const setCopyNum = idx + 1;
+      const bundleHtml = buildCompleteStudentBundleMarkup(
+        stClassKey,
+        stStream,
+        subjectFilterVal,
+        limit,
+        coordCode,
+        schoolName,
+        setCopyNum
+      );
+      if (bundleHtml) {
+        paperMarkup += bundleHtml;
+        generatedSetsCount += 1;
+      }
+    });
+
+    if (!paperMarkup) {
+      alert(`⚠️ Coordinator "${coordCode}" ke students ki class ke liye Question Bank mein questions available nahi hain!`);
+      return;
+    }
+
+    const summaryEl = document.getElementById("print-preview-summary");
+    if (summaryEl) {
+      summaryEl.textContent = `📄 Code: ${coordCode} (${schoolName}) | Total Students: ${orgStudents.length} | Generated Sets (N / V / O): ${generatedSetsCount}`;
+    }
+
+    const sheetEl = document.getElementById("printable-paper-sheet");
+    const overlayEl = document.getElementById("print-preview-overlay");
+    const previewBodyEl = document.getElementById("print-preview-body");
+
+    if (sheetEl) sheetEl.innerHTML = paperMarkup;
+    if (previewBodyEl) previewBodyEl.innerHTML = paperMarkup;
+    if (overlayEl) overlayEl.style.display = "block";
+
+    setTimeout(() => {
+      try {
+        window.print();
+      } catch (e) {}
+    }, 150);
+  } catch (err) {
+    alert("❌ Network error while verifying coordinator code and student count.");
+  } finally {
+    if (printBtn) {
+      printBtn.disabled = false;
+      printBtn.innerHTML = prevBtnHtml;
+    }
+  }
 };
 
 async function loadSavedQuestions() {
