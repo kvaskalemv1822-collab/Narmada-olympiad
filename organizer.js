@@ -5,6 +5,10 @@ let orgToken = sessionStorage.getItem(ORG_TOKEN_KEY) || "";
 let currentOrg = null;
 let portalConfig = {};
 let autoRefreshTimer = null;
+let latestStudentsCache = [];
+let seenNoticeFingerprint = "";
+let seenIncomingChatIds = new Set();
+let unreadChatCount = 0;
 
 function escapeHtml(str) {
   return String(str ?? "")
@@ -49,12 +53,158 @@ function getOrgHeaders(includeJson = true) {
   return headers;
 }
 
-function normalizeMode(mode, fallbackMode = "online") {
+function normalizeMode(mode, fallbackMode = "") {
   const m = String(mode ?? "").trim().toLowerCase();
   if (m === "offline" || m === "online") return m;
   const fb = String(fallbackMode ?? "").trim().toLowerCase();
-  return fb === "offline" || fb === "online" ? fb : "online";
+  return fb === "offline" || fb === "online" ? fb : "";
 }
+
+function formatDateYmd(dateObj) {
+  const d = new Date(dateObj);
+  if (Number.isNaN(d.getTime())) return "";
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function addDaysToDate(baseDateInput, daysToAdd) {
+  const d = baseDateInput ? new Date(baseDateInput) : new Date();
+  if (Number.isNaN(d.getTime())) {
+    const now = new Date();
+    now.setDate(now.getDate() + daysToAdd);
+    return formatDateYmd(now);
+  }
+  d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() + daysToAdd);
+  return formatDateYmd(d);
+}
+
+function getLatestStudentRegistrationDate(studentsList = latestStudentsCache) {
+  let latestTs = 0;
+  (studentsList || []).forEach(s => {
+    const raw =
+      s?.registeredAt ||
+      s?.createdAt ||
+      s?.registrationDate ||
+      s?.timestamp ||
+      s?.date ||
+      "";
+    if (!raw) return;
+    const t = new Date(raw).getTime();
+    if (!Number.isNaN(t) && t > latestTs) {
+      latestTs = t;
+    }
+  });
+  return latestTs > 0 ? new Date(latestTs) : null;
+}
+
+function getMinimumAllowedExamDate(studentsList = latestStudentsCache) {
+  const todayPlus3 = addDaysToDate(new Date(), 3);
+  const latestRegDate = getLatestStudentRegistrationDate(studentsList);
+  if (!latestRegDate) return todayPlus3;
+  const regPlus3 = addDaysToDate(latestRegDate, 3);
+  return regPlus3 > todayPlus3 ? regPlus3 : todayPlus3;
+}
+
+function applyExamDateConstraints(savedDateStr = "") {
+  const dateInput = document.getElementById("org-exam-date-input");
+  const noteEl = document.getElementById("org-exam-date-note");
+  if (!dateInput) return;
+
+  const minAllowed = getMinimumAllowedExamDate();
+  dateInput.min = minAllowed;
+
+  const candidate = String(savedDateStr || dateInput.value || "").trim();
+  if (candidate && candidate >= minAllowed) {
+    dateInput.value = candidate;
+  } else if (candidate && candidate < minAllowed) {
+    dateInput.value = "";
+  }
+
+  if (noteEl) {
+    noteEl.textContent = `Earliest allowed exam date: ${minAllowed} (at least 3 days after registration).`;
+    noteEl.style.color = "#38bdf8";
+  }
+}
+
+window.handleExamDateChange = function (val) {
+  const minAllowed = getMinimumAllowedExamDate();
+  const noteEl = document.getElementById("org-exam-date-note");
+  if (!val) return;
+  if (val < minAllowed) {
+    alert(`⚠️ Exam date must be at least 3 days after student registration (${minAllowed} or later).`);
+    const inp = document.getElementById("org-exam-date-input");
+    if (inp) inp.value = "";
+    if (noteEl) {
+      noteEl.textContent = `Invalid date! Select ${minAllowed} or later (3+ days after registration).`;
+      noteEl.style.color = "#f87171";
+    }
+    return;
+  }
+  if (noteEl) {
+    noteEl.textContent = `Selected valid exam date: ${val} (3+ days after registration).`;
+    noteEl.style.color = "#4ade80";
+  }
+};
+
+window.saveOrganizerExamDate = function () {
+  if (!currentOrg || !orgToken) {
+    alert("🔒 Valid coordinator session required! Please login again.");
+    return;
+  }
+  const dateInput = document.getElementById("org-exam-date-input");
+  const chosenDate = (dateInput?.value || "").trim();
+  const minAllowed = getMinimumAllowedExamDate();
+
+  if (!chosenDate) {
+    alert("⚠️ Please select an exam date first.");
+    dateInput?.focus();
+    return;
+  }
+  if (chosenDate < minAllowed) {
+    alert(`⚠️ Exam date must be at least 3 days after student registration (${minAllowed} or later).`);
+    if (dateInput) dateInput.value = "";
+    return;
+  }
+
+  const orgCodeKey = getOrgCodeUpper();
+  currentOrg.examDate = chosenDate;
+  if (orgCodeKey) {
+    localStorage.setItem(`nvmso_org_exam_date_${orgCodeKey}`, chosenDate);
+  }
+
+  fetch(`${SERVER_URL}/api/organizer/update_profile`, {
+    method: "POST",
+    headers: getOrgHeaders(true),
+    body: JSON.stringify({
+      orgCode: orgCodeKey,
+      examDate: chosenDate,
+      examMode: normalizeMode(currentOrg.examMode),
+      principalApproved: !!currentOrg.principalApproved,
+      upiId: getSavedUpi(orgCodeKey)
+    })
+  })
+    .then(async res => {
+      if (res.status === 401) {
+        handleUnauthorizedSession();
+        return null;
+      }
+      return res.json();
+    })
+    .then(data => {
+      if (!data) return;
+      if (data.status === "success") {
+        alert(`✅ Exam date (${chosenDate}) saved!`);
+      } else {
+        alert(`✅ Exam date (${chosenDate}) set locally; backend note: ${data?.message || "saved"}`);
+      }
+    })
+    .catch(() => {
+      alert(`✅ Exam date (${chosenDate}) saved on panel.`);
+    });
+};
 
 function getOrgCodeUpper(orgObj = currentOrg) {
   return String(orgObj?.code || orgObj?.orgCode || localStorage.getItem("nvmso_org_code") || "")
@@ -128,23 +278,44 @@ function extractPrincipalApprovalFlag(obj) {
   return undefined;
 }
 
+function enforceResultDeclaredUncheck(codeKey = getOrgCodeUpper()) {
+  const resultDeclared = !!(portalConfig?.isResultDeclared || currentOrg?.resultDeclared);
+  if (!resultDeclared) return false;
+
+  if (currentOrg) {
+    currentOrg.principalApproved = false;
+  }
+  if (codeKey) {
+    localStorage.setItem(`nvmso_org_perm_${codeKey}`, "false");
+  }
+  updatePrincipalPermissionUi(
+    false,
+    "Status: Auto-unchecked because result is declared (registration locked against fake entries)"
+  );
+  return true;
+}
+
 function updatePrincipalPermissionUi(isApproved, noteText = "") {
   const permChk = document.getElementById("principal-perm-checkbox");
   const statusEl = document.getElementById("principal-perm-status");
-  const approved = !!isApproved;
+  const resultDeclared = !!(portalConfig?.isResultDeclared || currentOrg?.resultDeclared);
+  const approved = resultDeclared ? false : !!isApproved;
 
   if (permChk) {
     permChk.checked = approved;
+    permChk.disabled = resultDeclared;
   }
   if (statusEl) {
     if (noteText) {
       statusEl.textContent = noteText;
+    } else if (resultDeclared) {
+      statusEl.textContent = "Status: Auto-unchecked because result is declared";
     } else {
       statusEl.textContent = approved
         ? "Status: Principal authorization verified & saved"
         : "Status: Pending confirmation";
     }
-    statusEl.style.color = approved ? "#4ade80" : "#94a3b8";
+    statusEl.style.color = resultDeclared ? "#f87171" : approved ? "#4ade80" : "#94a3b8";
   }
 }
 
@@ -247,16 +418,21 @@ function mergeServerOrgProfile(serverOrg, fallbackCode) {
     .toUpperCase();
   const localUpi = codeKey ? (localStorage.getItem(`nvmso_org_upi_${codeKey}`) || "").trim() : "";
   const localMode = codeKey ? (localStorage.getItem(`nvmso_org_mode_${codeKey}`) || "").trim() : "";
+  const localDate = codeKey ? (localStorage.getItem(`nvmso_org_exam_date_${codeKey}`) || "").trim() : "";
   const localPerm = codeKey ? localStorage.getItem(`nvmso_org_perm_${codeKey}`) === "true" : false;
 
   const resolvedMode = normalizeMode(
     serverOrg?.examMode,
-    currentOrg?.examMode || localMode || "online"
+    currentOrg?.examMode || localMode || ""
   );
 
   const serverUpi = String(serverOrg?.upiId || serverOrg?.payoutUpi || "").trim();
   const currentUpi = String(currentOrg?.upiId || currentOrg?.payoutUpi || "").trim();
   const resolvedUpi = serverUpi || currentUpi || localUpi;
+
+  const resolvedDate = String(
+    serverOrg?.examDate || currentOrg?.examDate || localDate || ""
+  ).trim();
 
   const serverPerm = extractPrincipalApprovalFlag(serverOrg);
   const currentPerm = extractPrincipalApprovalFlag(currentOrg);
@@ -269,6 +445,9 @@ function mergeServerOrgProfile(serverOrg, fallbackCode) {
   if (codeKey && resolvedMode) {
     localStorage.setItem(`nvmso_org_mode_${codeKey}`, resolvedMode);
   }
+  if (codeKey && resolvedDate) {
+    localStorage.setItem(`nvmso_org_exam_date_${codeKey}`, resolvedDate);
+  }
   if (codeKey) {
     localStorage.setItem(`nvmso_org_perm_${codeKey}`, String(!!resolvedPrincipalApproved));
   }
@@ -279,6 +458,7 @@ function mergeServerOrgProfile(serverOrg, fallbackCode) {
     code: codeKey,
     orgCode: codeKey,
     examMode: resolvedMode,
+    examDate: resolvedDate,
     upiId: resolvedUpi,
     payoutUpi: resolvedUpi,
     principalApproved: !!resolvedPrincipalApproved
@@ -298,6 +478,54 @@ function handleUnauthorizedSession() {
   alert("🔒 Session expired or invalid. Please login again.");
   location.reload();
 }
+
+function updateUnreadChatBadges(count) {
+  unreadChatCount = Math.max(0, Number(count) || 0);
+  const headerBadge = document.getElementById("header-chat-badge");
+  const panelBadge = document.getElementById("panel-chat-badge");
+
+  [headerBadge, panelBadge].forEach(badge => {
+    if (!badge) return;
+    if (unreadChatCount > 0) {
+      badge.textContent = String(unreadChatCount);
+      badge.classList.remove("hidden");
+    } else {
+      badge.textContent = "0";
+      badge.classList.add("hidden");
+    }
+  });
+}
+
+function syncNoticeNotificationBadge(noticeText) {
+  const clean = String(noticeText || "").trim();
+  const bellWrap = document.getElementById("nvms-notice-bell-wrap");
+  if (!bellWrap) return;
+
+  if (!clean) {
+    bellWrap.classList.add("hidden");
+    seenNoticeFingerprint = "";
+    return;
+  }
+
+  bellWrap.classList.remove("hidden");
+  if (clean !== seenNoticeFingerprint) {
+    seenNoticeFingerprint = clean;
+    bellWrap.classList.remove("hidden");
+  }
+}
+
+window.focusNvmsNoticeBanner = function () {
+  const banner = document.getElementById("admin-notice-banner");
+  const bellWrap = document.getElementById("nvms-notice-bell-wrap");
+  if (banner && !banner.classList.contains("hidden")) {
+    banner.scrollIntoView({ behavior: "smooth" });
+    banner.classList.add("blink-alert-box");
+    setTimeout(() => banner.classList.remove("blink-alert-box"), 2400);
+  }
+  if (bellWrap) {
+    bellWrap.classList.remove("blink-badge");
+  }
+};
 
 document.addEventListener("DOMContentLoaded", () => {
   removeTermsNearLogout();
@@ -332,11 +560,12 @@ function applyPortalFeeLabels() {
     optOffline.textContent = `Offline Desk Mode (OMR / Physical Sheet Paper - ₹${offlineFee} Fee)`;
   }
 
-  const activeMode = normalizeMode(
-    currentOrg?.examMode ||
-    document.getElementById("org-exam-mode-select")?.value ||
-    "online"
-  );
+  const activeMode =
+    normalizeMode(
+      currentOrg?.examMode ||
+      document.getElementById("org-exam-mode-select")?.value ||
+      ""
+    ) || "online";
   const feeEl = document.getElementById("current-applicable-fee");
   if (feeEl) {
     feeEl.textContent = activeMode === "offline" ? offlineFee : onlineFee;
@@ -361,12 +590,15 @@ function fetchGlobalConfigAndNotice() {
         if (portalConfig.broadcastNotice && noticeBanner && noticeText) {
           noticeText.textContent = portalConfig.broadcastNotice;
           noticeBanner.classList.remove("hidden");
-        } else if (noticeBanner) {
-          noticeBanner.classList.add("hidden");
+          syncNoticeNotificationBadge(portalConfig.broadcastNotice);
+        } else {
+          noticeBanner?.classList.add("hidden");
+          syncNoticeNotificationBadge("");
         }
 
         if (portalConfig.isResultDeclared) {
           document.getElementById("org-result-ranking-box")?.classList.remove("hidden");
+          enforceResultDeclaredUncheck(getOrgCodeUpper());
         } else {
           document.getElementById("org-result-ranking-box")?.classList.add("hidden");
         }
@@ -540,7 +772,7 @@ function loadDashboardView() {
   const schoolNameEl = document.getElementById("display-school-name");
   const orgCodeEl = document.getElementById("display-org-code");
   const modeSelect = document.getElementById("org-exam-mode-select");
-  const activeMode = normalizeMode(currentOrg.examMode);
+  const activeMode = normalizeMode(currentOrg?.examMode);
 
   const localPerm = orgCodeKey ? localStorage.getItem(`nvmso_org_perm_${orgCodeKey}`) === "true" : false;
   const parsedCurrentPerm = extractPrincipalApprovalFlag(currentOrg);
@@ -550,7 +782,11 @@ function loadDashboardView() {
   if (schoolNameEl) schoolNameEl.textContent = currentOrg.schoolName || "Associated School";
   if (orgCodeEl) orgCodeEl.textContent = orgCodeKey;
   if (modeSelect) modeSelect.value = activeMode;
-  updatePrincipalPermissionUi(!!isPermApproved);
+  applyExamDateConstraints(currentOrg.examDate || "");
+
+  if (!enforceResultDeclaredUncheck(orgCodeKey)) {
+    updatePrincipalPermissionUi(!!isPermApproved);
+  }
 
   const activeUpi = String(
     currentOrg?.upiId ||
@@ -567,6 +803,7 @@ function loadDashboardView() {
     autoRefreshTimer = setInterval(() => {
       fetchGlobalConfigAndNotice();
       fetchRegisteredStudentsList();
+      fetchOrganizerChatMessages(true);
     }, 25000);
   }
 }
@@ -578,16 +815,22 @@ window.updateExamMode = function (val) {
     return;
   }
 
+  const cleanMode = normalizeMode(val, "");
+  const modeSelect = document.getElementById("org-exam-mode-select");
+  if (!cleanMode) {
+    currentOrg.examMode = "";
+    if (modeSelect) modeSelect.value = "";
+    return;
+  }
+
   const orgCodeKey = getOrgCodeUpper();
-  const previousMode = normalizeMode(currentOrg.examMode);
-  const cleanMode = normalizeMode(val, previousMode);
+  const previousMode = normalizeMode(currentOrg.examMode, "");
   const upiIdVal = getSavedUpi(orgCodeKey);
 
   currentOrg.examMode = cleanMode;
   if (orgCodeKey) {
     localStorage.setItem(`nvmso_org_mode_${orgCodeKey}`, cleanMode);
   }
-  const modeSelect = document.getElementById("org-exam-mode-select");
   if (modeSelect) modeSelect.value = cleanMode;
   applyPortalFeeLabels();
 
@@ -597,6 +840,7 @@ window.updateExamMode = function (val) {
     body: JSON.stringify({
       orgCode: orgCodeKey,
       examMode: cleanMode,
+      examDate: currentOrg.examDate || "",
       principalApproved: !!currentOrg.principalApproved,
       principal_approved: !!currentOrg.principalApproved,
       upiId: upiIdVal,
@@ -613,7 +857,7 @@ window.updateExamMode = function (val) {
     .then(data => {
       if (!data) return;
       if (data && data.status === "success") {
-        const savedMode = normalizeMode(data.data?.examMode, cleanMode);
+        const savedMode = normalizeMode(data.data?.examMode, cleanMode) || cleanMode;
         currentOrg.examMode = savedMode;
         if (orgCodeKey) {
           localStorage.setItem(`nvmso_org_mode_${orgCodeKey}`, savedMode);
@@ -672,7 +916,8 @@ window.saveOrganizerUpi = function () {
     headers: getOrgHeaders(true),
     body: JSON.stringify({
       orgCode: orgCodeKey,
-      examMode: cleanMode,
+      examMode: cleanMode || "online",
+      examDate: currentOrg.examDate || "",
       principalApproved: !!currentOrg.principalApproved,
       principal_approved: !!currentOrg.principalApproved,
       upiId: upiIdVal,
@@ -709,6 +954,13 @@ window.togglePrincipalPermission = function (isChecked) {
     return;
   }
 
+  const orgCodeKey = getOrgCodeUpper();
+  if (portalConfig?.isResultDeclared) {
+    enforceResultDeclaredUncheck(orgCodeKey);
+    alert("⚠️ Result is already declared. Verification checkbox stays unchecked to block fake registrations.");
+    return;
+  }
+
   const permChk = document.getElementById("principal-perm-checkbox");
   const resolvedChecked =
     typeof isChecked === "boolean"
@@ -717,11 +969,10 @@ window.togglePrincipalPermission = function (isChecked) {
       ? isChecked.target.checked
       : !!permChk?.checked;
 
-  const orgCodeKey = getOrgCodeUpper();
   const prevState = !!currentOrg.principalApproved;
   const nextState = !!resolvedChecked;
   const upiIdVal = getSavedUpi(orgCodeKey);
-  const cleanMode = normalizeMode(currentOrg.examMode);
+  const cleanMode = normalizeMode(currentOrg.examMode, "online");
 
   currentOrg.principalApproved = nextState;
   if (orgCodeKey) {
@@ -738,6 +989,7 @@ window.togglePrincipalPermission = function (isChecked) {
     body: JSON.stringify({
       orgCode: orgCodeKey,
       examMode: cleanMode,
+      examDate: currentOrg.examDate || "",
       principalApproved: nextState,
       principal_approved: nextState,
       upiId: upiIdVal,
@@ -935,6 +1187,13 @@ function fetchRegisteredStudentsList() {
       }
 
       const studentsList = Array.isArray(data.students) ? data.students : [];
+      latestStudentsCache = studentsList;
+      applyExamDateConstraints(currentOrg?.examDate || "");
+
+      if (portalConfig?.isResultDeclared) {
+        enforceResultDeclaredUncheck(orgCodeKey);
+      }
+
       renderRankingTableFromStudents(studentsList);
 
       if (data.financials) {
@@ -959,7 +1218,7 @@ function fetchRegisteredStudentsList() {
       }
 
       container.innerHTML = "";
-      const orgMode = normalizeMode(currentOrg?.examMode);
+      const orgMode = normalizeMode(currentOrg?.examMode, "online") || "online";
 
       studentsList.forEach(s => {
         const isApproved = s.paymentStatus === "Approved" || s.paymentVerified === true;
@@ -981,7 +1240,7 @@ function fetchRegisteredStudentsList() {
         }
 
         const rawStId = String(s.studentId || s.id || "").trim();
-        const rowMode = normalizeMode(s.examMode, orgMode);
+        const rowMode = normalizeMode(s.examMode, orgMode) || orgMode;
         let actionCell = `<span style="color:#4ade80; font-weight:bold;">Approved</span>`;
         if (!isApproved && String(s.paymentMode || "").toLowerCase() === "offline") {
           actionCell = `<button type="button" onclick="approveStudentCashEntry('${escapeJsSingle(rawStId)}')" style="background:#10b981; color:#fff; padding:5px 10px; font-size:11px; border-radius:4px; border:none; cursor:pointer;">💸 Approve Cash</button>`;
@@ -1122,7 +1381,8 @@ window.toggleOrganizerChatBox = function () {
   if (isHidden) {
     area.classList.remove("hidden");
     if (icon) icon.textContent = "▲ Hide Chat";
-    fetchOrganizerChatMessages();
+    updateUnreadChatBadges(0);
+    fetchOrganizerChatMessages(false);
   } else {
     area.classList.add("hidden");
     if (icon) icon.textContent = "▼ Open Chat";
@@ -1137,58 +1397,187 @@ window.openOrganizerChatFromHeader = function () {
     area.classList.remove("hidden");
     if (icon) icon.textContent = "▲ Hide Chat";
   }
+  updateUnreadChatBadges(0);
   section?.scrollIntoView({ behavior: "smooth" });
-  fetchOrganizerChatMessages();
+  fetchOrganizerChatMessages(false);
 };
 
-function fetchOrganizerChatMessages() {
+function isOutgoingOrganizerMessage(msg) {
+  const senderRole = String(msg?.senderRole || msg?.from || msg?.role || "").trim().toLowerCase();
+  const senderLabel = String(msg?.sender || "").trim().toLowerCase();
+  const orgCode = getOrgCodeUpper().toLowerCase();
+
+  if (["admin", "nvms", "nvmso", "central", "support", "system"].some(k => senderRole.includes(k))) {
+    return false;
+  }
+  if (
+    senderRole === "organizer" ||
+    senderRole === "coordinator" ||
+    senderLabel === "organizer" ||
+    senderLabel === "coordinator" ||
+    (orgCode && senderLabel.includes(orgCode))
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function renderChatThread(msgs) {
+  const box = document.getElementById("organizer-chat-box");
+  if (!box) return;
+
+  if (!msgs.length) {
+    box.innerHTML = `<p style="color:#64748b; font-size:12px; text-align:center;">No messages yet. Send a message to NVMSO portal below.</p>`;
+    return;
+  }
+
+  const areaHidden = document.getElementById("organizer-chat-collapsible-area")?.classList.contains("hidden");
+  let newlyArrivedCount = 0;
+
+  box.innerHTML = msgs
+    .map((m, idx) => {
+      const sentByOrg = isOutgoingOrganizerMessage(m);
+      const senderName = sentByOrg
+        ? escapeHtml(m.sender || "You (Coordinator)")
+        : escapeHtml(m.sender || "NVMSO Support");
+      const text = escapeHtml(m.message || m.text || m.query || "");
+      const timeStr = m.timestamp || m.time || m.createdAt || "";
+      const timeHtml = timeStr ? `<span class="msg-meta">${escapeHtml(String(timeStr))}</span>` : "";
+      const safeImg = isSafeMediaUrl(m.imageUrl || m.photo || m.attachment);
+      const imgHtml = safeImg
+        ? `<div style="margin-top:6px;"><img src="${safeImg}" alt="Attachment" style="max-width:190px; border-radius:8px;"></div>`
+        : "";
+
+      const msgKey = String(m.id || m._id || `${idx}_${senderName}_${text}_${timeStr}`);
+      if (!sentByOrg && !seenIncomingChatIds.has(msgKey)) {
+        seenIncomingChatIds.add(msgKey);
+        if (areaHidden) {
+          newlyArrivedCount += 1;
+        }
+      }
+
+      return `
+        <div class="msg-row ${sentByOrg ? "sent" : "received"}">
+          <div style="font-size:10px; font-weight:700; color:${sentByOrg ? "#38bdf8" : "#4ade80"}; margin-bottom:2px; padding:0 4px;">${senderName}</div>
+          <div class="msg-bubble">${text}${imgHtml}</div>
+          ${timeHtml}
+        </div>
+      `;
+    })
+    .join("");
+
+  if (newlyArrivedCount > 0 && areaHidden) {
+    updateUnreadChatBadges(unreadChatCount + newlyArrivedCount);
+  }
+  box.scrollTop = box.scrollHeight;
+}
+
+async function fetchOrganizerChatMessages(silentBackground = false) {
   const box = document.getElementById("organizer-chat-box");
   if (!box || !currentOrg || !orgToken) return;
   const orgCodeKey = getOrgCodeUpper();
 
-  fetch(`${SERVER_URL}/api/organizer/chat/messages`, {
-    method: "POST",
-    headers: getOrgHeaders(true),
-    body: JSON.stringify({ orgCode: orgCodeKey })
-  })
-    .then(async res => {
+  try {
+    const res = await fetch(`${SERVER_URL}/api/organizer/chat/messages`, {
+      method: "POST",
+      headers: getOrgHeaders(true),
+      body: JSON.stringify({ orgCode: orgCodeKey })
+    });
+    if (res.status === 401) {
+      handleUnauthorizedSession();
+      return;
+    }
+    const data = await res.json();
+    if (data && data.status === "success") {
+      const msgs = Array.isArray(data.messages)
+        ? data.messages
+        : Array.isArray(data.chats)
+        ? data.chats
+        : [];
+      renderChatThread(msgs);
+    } else if (!silentBackground) {
+      box.innerHTML = `<p style="color:#94a3b8; font-size:12px; text-align:center;">No messages available right now.</p>`;
+    }
+  } catch {
+    if (!silentBackground && box) {
+      box.innerHTML = `<p style="color:#f87171; font-size:12px; text-align:center;">Unable to load chat history right now.</p>`;
+    }
+  }
+}
+
+async function postChatWithFallback(orgCodeKey, message, photoData) {
+  const payload = {
+    orgCode: orgCodeKey,
+    code: orgCodeKey,
+    schoolName: currentOrg?.schoolName || "",
+    sender: currentOrg?.schoolName || orgCodeKey,
+    senderRole: "organizer",
+    message,
+    text: message,
+    photo: photoData || "",
+    imageUrl: photoData || ""
+  };
+
+  const endpoints = [
+    `${SERVER_URL}/api/organizer/chat/send`,
+    `${SERVER_URL}/api/organizer/support/send`,
+    `${SERVER_URL}/api/support/message`
+  ];
+
+  let lastErrorText = "Could not send message.";
+
+  for (const url of endpoints) {
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: getOrgHeaders(true),
+        body: JSON.stringify(payload)
+      });
+
       if (res.status === 401) {
-        handleUnauthorizedSession();
-        return null;
+        return { unauthorized: true };
       }
-      return res.json();
-    })
-    .then(data => {
-      if (!data || data.status !== "success") return;
-      const msgs = Array.isArray(data.messages) ? data.messages : [];
-      if (!msgs.length) {
-        box.innerHTML = `<p style="color:#64748b; font-size:11px; text-align:center;">No messages yet.</p>`;
-        return;
+
+      if (res.status === 404 || res.status === 405) {
+        continue;
       }
-      box.innerHTML = msgs
-        .map(m => {
-          const sender = escapeHtml(m.sender || "Support");
-          const text = escapeHtml(m.message || m.text || "");
-          const safeImg = isSafeMediaUrl(m.imageUrl || m.photo);
-          const imgHtml = safeImg
-            ? `<div style="margin-top:6px;"><img src="${safeImg}" alt="Attachment" style="max-width:180px; border-radius:6px;"></div>`
-            : "";
-          return `<div style="margin-bottom:8px; padding:8px; background:#020617; border-radius:6px; border:1px solid #1e293b;"><strong style="color:#38bdf8; font-size:12px;">${sender}:</strong> <span style="font-size:12px; color:#e2e8f0;">${text}</span>${imgHtml}</div>`;
-        })
-        .join("");
-      box.scrollTop = box.scrollHeight;
-    })
-    .catch(() => {});
+
+      const data = await res.json().catch(() => null);
+      if (res.ok && data && data.status === "success") {
+        return { ok: true, data };
+      }
+      if (data?.message) {
+        lastErrorText = data.message;
+      }
+    } catch {
+      // Try next fallback route if available
+    }
+  }
+
+  return { ok: false, message: lastErrorText };
 }
 
 window.sendOrganizerQuery = async function () {
-  if (!currentOrg || !orgToken) return;
+  if (!currentOrg || !orgToken) {
+    alert("🔒 Please login again to send messages.");
+    return;
+  }
+
   const input = document.getElementById("organizer-chat-input");
   const fileInput = document.getElementById("organizer-chat-file");
+  const sendBtn = document.getElementById("btn-send-org-chat");
+  const feedbackEl = document.getElementById("organizer-chat-feedback");
+
   const message = (input?.value || "").trim();
   const file = fileInput?.files?.[0] || null;
 
-  if (!message && !file) return;
+  if (!message && !file) {
+    if (feedbackEl) {
+      feedbackEl.textContent = "⚠️ Type a message or attach a photo before sending.";
+      feedbackEl.style.color = "#facc15";
+    }
+    return;
+  }
 
   let photoData = "";
   if (file) {
@@ -1201,30 +1590,39 @@ window.sendOrganizerQuery = async function () {
   }
 
   const orgCodeKey = getOrgCodeUpper();
-  fetch(`${SERVER_URL}/api/organizer/chat/send`, {
-    method: "POST",
-    headers: getOrgHeaders(true),
-    body: JSON.stringify({
-      orgCode: orgCodeKey,
-      message,
-      photo: photoData
-    })
-  })
-    .then(async res => {
-      if (res.status === 401) {
-        handleUnauthorizedSession();
-        return null;
-      }
-      return res.json();
-    })
-    .then(data => {
-      if (data && data.status === "success") {
-        if (input) input.value = "";
-        if (fileInput) fileInput.value = "";
-        fetchOrganizerChatMessages();
-      } else {
-        alert("⚠️ " + (data?.message || "Could not send message."));
-      }
-    })
-    .catch(() => alert("❌ Network error while sending message."));
+  if (sendBtn) {
+    sendBtn.disabled = true;
+    sendBtn.textContent = "Sending...";
+  }
+  if (feedbackEl) {
+    feedbackEl.textContent = "⏳ Sending message to NVMSO portal...";
+    feedbackEl.style.color = "#38bdf8";
+  }
+
+  const result = await postChatWithFallback(orgCodeKey, message, photoData);
+
+  if (sendBtn) {
+    sendBtn.disabled = false;
+    sendBtn.textContent = "Send";
+  }
+
+  if (result?.unauthorized) {
+    handleUnauthorizedSession();
+    return;
+  }
+
+  if (result?.ok) {
+    if (input) input.value = "";
+    if (fileInput) fileInput.value = "";
+    if (feedbackEl) {
+      feedbackEl.textContent = "✅ Message sent to NVMSO portal.";
+      feedbackEl.style.color = "#4ade80";
+    }
+    await fetchOrganizerChatMessages(false);
+  } else {
+    if (feedbackEl) {
+      feedbackEl.textContent = `❌ ${result?.message || "Network error while sending message."}`;
+      feedbackEl.style.color = "#f87171";
+    }
+  }
 };
