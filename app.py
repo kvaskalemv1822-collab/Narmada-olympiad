@@ -218,6 +218,35 @@ def _to_title_case_name(name_str) -> str:
     return " ".join(word.capitalize() for word in cleaned.split(" "))
 
 
+def _clean_number(val, fallback: float = 0.0):
+    try:
+        num = float(val)
+        if num != num:
+            return fallback
+        if num.is_integer():
+            return int(num)
+        return round(num, 2)
+    except Exception:
+        return fallback
+
+
+def _get_question_positive_marks(q_data: dict) -> float:
+    raw = q_data.get("marks")
+    if raw is None or raw == "":
+        raw = q_data.get("positiveMarks")
+    if raw is None or raw == "":
+        raw = q_data.get("points")
+    if raw is None or raw == "":
+        return 1.0
+    try:
+        val = float(raw)
+        if val != val or val <= 0:
+            return 1.0
+        return min(100.0, val)
+    except Exception:
+        return 1.0
+
+
 @app.after_request
 def apply_security_headers(response):
     response.headers["X-Content-Type-Options"] = "nosniff"
@@ -393,6 +422,7 @@ def _build_student_answer_sheet_data(s_data: dict, all_questions_list: list, def
         opt_d = str(q.get("optionD") or "").strip()
         correct_opt = str(q.get("correctOption") or q.get("answer") or "").strip().upper()
         clicked_opt = str(answers_map.get(q_id) or "").strip().upper()
+        pos_marks = _clean_number(_get_question_positive_marks(q), 1.0)
 
         responses_list.append(clicked_opt)
         paper_items.append({
@@ -401,6 +431,7 @@ def _build_student_answer_sheet_data(s_data: dict, all_questions_list: list, def
             "question": q_text,
             "questionText": q_text,
             "subject": _display_subject_name(q.get("subject") or "General"),
+            "marks": pos_marks,
             "options": {
                 "A": opt_a,
                 "B": opt_b,
@@ -428,6 +459,7 @@ def _compute_subject_breakdown(eval_questions: list, answers_map: dict):
         raw_sub = q.get("subject") or "General"
         disp_sub = _display_subject_name(raw_sub)
         key = disp_sub.lower()
+        q_pos_marks = _get_question_positive_marks(q)
 
         if key not in grouped:
             grouped[key] = {
@@ -444,19 +476,19 @@ def _compute_subject_breakdown(eval_questions: list, answers_map: dict):
 
         entry = grouped[key]
         entry["totalQuestions"] += 1
-        entry["maxMarks"] += 1.0
+        entry["maxMarks"] += q_pos_marks
 
         selected_opt = str((answers_map or {}).get(q_id) or "").strip().upper()
         if selected_opt not in ("A", "B", "C", "D"):
             continue
 
         correct_opt = str(q.get("correctOption") or "").strip().upper()
-        neg_marking = max(0.0, min(5.0, float(q.get("negativeMarking") or 0)))
+        neg_marking = max(0.0, min(20.0, float(q.get("negativeMarking") or 0)))
 
         if selected_opt == correct_opt:
             entry["correct"] += 1
             entry["right"] += 1
-            entry["obtainedMarks"] += 1.0
+            entry["obtainedMarks"] += q_pos_marks
         else:
             entry["incorrect"] += 1
             entry["wrong"] += 1
@@ -465,10 +497,8 @@ def _compute_subject_breakdown(eval_questions: list, answers_map: dict):
     result_list = []
     for key in ordered_keys:
         item = grouped[key]
-        item["obtainedMarks"] = round(max(0.0, min(item["maxMarks"], item["obtainedMarks"])), 2)
-        item["maxMarks"] = int(item["maxMarks"]) if float(item["maxMarks"]).is_integer() else round(item["maxMarks"], 2)
-        if float(item["obtainedMarks"]).is_integer():
-            item["obtainedMarks"] = int(item["obtainedMarks"])
+        item["obtainedMarks"] = _clean_number(max(0.0, min(item["maxMarks"], item["obtainedMarks"])), 0.0)
+        item["maxMarks"] = _clean_number(item["maxMarks"], 0.0)
         result_list.append(item)
 
     return result_list
@@ -893,6 +923,7 @@ def student_get_questions():
         safe_questions = []
         for q_data in questions:
             clean_q = dict(q_data)
+            clean_q["marks"] = _clean_number(_get_question_positive_marks(q_data), 1.0)
             clean_q.pop("correctOption", None)
             clean_q.pop("answer", None)
             safe_questions.append(clean_q)
@@ -950,12 +981,14 @@ def student_submit_exam():
         )
         if matched_q_list:
             selected_q_list = matched_q_list[:configured_q_limit]
-            total_marks = max(1, len(selected_q_list))
             allowed_q_ids = {q["id"] for q in selected_q_list}
         else:
             selected_q_list = [{"id": q.id, **q.to_dict()} for q in all_q_docs[:configured_q_limit]]
-            total_marks = max(1, len(selected_q_list) or configured_q_limit)
             allowed_q_ids = {q["id"] for q in selected_q_list}
+
+        total_max_marks = sum(_get_question_positive_marks(q) for q in selected_q_list)
+        if total_max_marks <= 0:
+            total_max_marks = float(max(1, len(selected_q_list) or configured_q_limit))
 
         obtained_score = 0.0
         sanitized_answers = {}
@@ -969,26 +1002,27 @@ def student_submit_exam():
                 continue
             sanitized_answers[q_id_str] = opt_clean
 
-            correct_opt = str(questions_map[q_id_str].get("correctOption", "")).strip().upper()
-            neg_marking = max(0.0, min(5.0, float(questions_map[q_id_str].get("negativeMarking", 0) or 0)))
+            q_obj = questions_map[q_id_str]
+            correct_opt = str(q_obj.get("correctOption", "")).strip().upper()
+            pos_marks = _get_question_positive_marks(q_obj)
+            neg_marking = max(0.0, min(20.0, float(q_obj.get("negativeMarking", 0) or 0)))
 
             if opt_clean and opt_clean == correct_opt:
-                obtained_score += 1.0
+                obtained_score += pos_marks
             elif opt_clean and opt_clean != correct_opt:
                 obtained_score -= neg_marking
 
-        final_score = max(0.0, min(float(total_marks), round(obtained_score, 2)))
-        if float(final_score).is_integer():
-            final_score = int(final_score)
-        percentage = round((final_score / total_marks) * 100, 2)
+        final_score = _clean_number(max(0.0, min(float(total_max_marks), obtained_score)), 0.0)
+        total_marks_clean = _clean_number(total_max_marks, 1.0)
+        percentage = round((float(final_score) / float(total_marks_clean)) * 100, 2) if float(total_marks_clean) > 0 else 0.0
 
         subject_breakdown = _compute_subject_breakdown(selected_q_list, sanitized_answers)
 
         update_payload = {
             "examCompleted": True,
             "score": final_score,
-            "totalMarks": total_marks,
-            "totalQuestions": total_marks,
+            "totalMarks": total_marks_clean,
+            "totalQuestions": len(selected_q_list),
             "percentage": percentage,
             "subjectBreakdown": subject_breakdown,
             "autoSubmitted": bool(auto_submitted or elapsed_exceeded),
@@ -1018,7 +1052,9 @@ def student_submit_exam():
         return jsonify({
             "status": "success",
             "score": final_score,
-            "total": total_marks,
+            "total": total_marks_clean,
+            "totalMarks": total_marks_clean,
+            "totalQuestions": len(selected_q_list),
             "percentage": percentage,
             "subjectBreakdown": subject_breakdown,
         }), 200
@@ -1082,16 +1118,8 @@ def student_get_result():
                 tot_q = int(float(row.get("totalQuestions") or 0))
                 corr_q = int(float(row.get("correct") if row.get("correct") is not None else (row.get("right") or 0)))
                 incorr_q = int(float(row.get("incorrect") if row.get("incorrect") is not None else (row.get("wrong") or 0)))
-                max_m = row.get("maxMarks", tot_q)
-                try:
-                    max_m_val = int(float(max_m)) if float(max_m).is_integer() else round(float(max_m), 2)
-                except Exception:
-                    max_m_val = tot_q
-                obt_m = row.get("obtainedMarks", corr_q)
-                try:
-                    obt_m_val = int(float(obt_m)) if float(obt_m).is_integer() else round(max(0.0, float(obt_m)), 2)
-                except Exception:
-                    obt_m_val = 0
+                max_m_val = _clean_number(row.get("maxMarks"), float(tot_q))
+                obt_m_val = _clean_number(max(0.0, float(row.get("obtainedMarks") or 0)), 0.0)
                 normalized_rows.append({
                     "subject": _display_subject_name(row.get("subject") or "General"),
                     "totalQuestions": tot_q,
@@ -1105,23 +1133,18 @@ def student_get_result():
             subject_breakdown = normalized_rows
 
         computed_total_qs = sum(int(r.get("totalQuestions") or 0) for r in subject_breakdown)
-        total_marks_raw = s_data.get("totalMarks", s_data.get("totalQuestions", computed_total_qs or 30))
-        try:
-            total_marks = int(float(total_marks_raw)) if float(total_marks_raw).is_integer() else round(float(total_marks_raw), 2)
-        except Exception:
-            total_marks = computed_total_qs or 30
+        computed_max_marks = sum(float(r.get("maxMarks") or 0) for r in subject_breakdown)
 
-        score_raw = s_data.get("score", 0)
-        try:
-            final_score = int(float(score_raw)) if float(score_raw).is_integer() else round(max(0.0, float(score_raw)), 2)
-        except Exception:
-            final_score = 0
+        total_marks_raw = s_data.get("totalMarks")
+        if total_marks_raw is None or total_marks_raw == "":
+            total_marks_raw = computed_max_marks or s_data.get("totalQuestions") or computed_total_qs or 30
+        total_marks = _clean_number(total_marks_raw, 30)
 
-        try:
-            pct_val = round((float(final_score) / float(total_marks)) * 100, 2) if float(total_marks) > 0 else 0
-        except Exception:
-            pct_val = 0
+        total_qs_raw = s_data.get("totalQuestions") or computed_total_qs or total_marks
+        total_qs = int(float(total_qs_raw)) if str(total_qs_raw).replace(".", "", 1).isdigit() else (computed_total_qs or 30)
 
+        final_score = _clean_number(max(0.0, float(s_data.get("score") or 0)), 0)
+        pct_val = round((float(final_score) / float(total_marks)) * 100, 2) if float(total_marks) > 0 else 0
         formatted_name = _to_title_case_name(s_data.get("studentName", ""))
 
         safe_result = {
@@ -1135,7 +1158,7 @@ def student_get_result():
             "subject": s_data.get("subject", ""),
             "score": final_score,
             "totalMarks": total_marks,
-            "totalQuestions": total_marks,
+            "totalQuestions": total_qs,
             "percentage": pct_val,
             "subjectBreakdown": subject_breakdown,
             "examCompleted": True,
@@ -1164,6 +1187,7 @@ def admin_get_all_data():
         for q_doc in db.collection("questions").stream():
             qd = q_doc.to_dict() or {}
             qd["id"] = q_doc.id
+            qd["marks"] = _clean_number(_get_question_positive_marks(qd), 1.0)
             all_questions_list.append(qd)
 
         orgs = []
@@ -1259,9 +1283,9 @@ def admin_manual_score_entry():
 
         percentage = round((score / total_marks) * 100, 2)
         db.collection("students").document(student_id).update({
-            "score": score,
-            "totalMarks": total_marks,
-            "totalQuestions": total_marks,
+            "score": _clean_number(score, 0),
+            "totalMarks": _clean_number(total_marks, 30),
+            "totalQuestions": int(total_marks),
             "percentage": percentage,
             "examCompleted": True,
             "manualEntry": True,
@@ -1944,6 +1968,7 @@ def get_all_questions():
             qd["id"] = doc.id
             qd["questionId"] = doc.id
             qd["subject"] = _display_subject_name(qd.get("subject") or "General")
+            qd["marks"] = _clean_number(_get_question_positive_marks(qd), 1.0)
 
             if cls_filter:
                 q_cls = str(qd.get("classGroup") or qd.get("classRange") or qd.get("targetClass") or "").strip().lower()
@@ -1972,7 +1997,8 @@ def admin_add_question():
         opt_c = str(data.get("optionC") or "").strip()
         opt_d = str(data.get("optionD") or "").strip()
         correct_opt = str(data.get("correctOption") or "A").strip().upper()
-        neg_marking = max(0.0, min(5.0, float(data.get("negativeMarking") or 0)))
+        pos_marks = _clean_number(_get_question_positive_marks(data), 1.0)
+        neg_marking = max(0.0, min(20.0, float(data.get("negativeMarking") or 0)))
 
         if not q_text or not opt_a or not opt_b or not opt_c or not opt_d:
             return jsonify({"status": "error", "message": "Question text and all 4 options are required"}), 400
@@ -1991,6 +2017,7 @@ def admin_add_question():
             "optionC": opt_c,
             "optionD": opt_d,
             "correctOption": correct_opt,
+            "marks": pos_marks,
             "negativeMarking": neg_marking,
             "classGroup": cls_val,
             "classRange": cls_val,
