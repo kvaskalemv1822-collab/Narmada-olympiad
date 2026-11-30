@@ -1,6 +1,7 @@
 const SERVER_URL = "https://nvmso-backend.onrender.com";
 let activeUpiString = "";
 let isOrganizerVerified = false;
+let verifiedSchoolName = "";
 let verifiedOrgExamMode = "online";
 let portalConfigData = {};
 let currentExamQuestions = [];
@@ -44,8 +45,8 @@ function buildSafeUpiUri(upiId, payeeName, amount) {
 
 document.addEventListener("DOMContentLoaded", () => {
   fetchPortalConfig();
-  if (typeof window.handleStreamChange === "function") {
-    window.handleStreamChange(document.getElementById("std-stream")?.value || "Maths");
+  if (typeof window.handleClassChange === "function") {
+    window.handleClassChange(document.getElementById("std-class")?.value || "");
   }
 
   ["std-roll", "login-roll", "res-roll"].forEach(id => {
@@ -158,7 +159,6 @@ function filterQuestionsForStudent(questions, student) {
   if (!clsNum) return [];
 
   const streamRaw = String(student?.stream || "").trim().toLowerCase();
-  const subRaw = normalizeSubjectLabel(student?.subject || student?.selectedSubject || "").toLowerCase();
 
   let studentBucket = "";
   if (clsNum >= 1 && clsNum <= 10) {
@@ -167,19 +167,13 @@ function filterQuestionsForStudent(questions, student) {
     if (
       streamRaw.includes("bio") ||
       streamRaw.includes("zoology") ||
-      streamRaw.includes("botany") ||
-      ["zoology", "botany", "general science"].includes(subRaw)
+      streamRaw.includes("botany")
     ) {
       studentBucket = `class-${clsNum}-biology`;
     } else {
       studentBucket = `class-${clsNum}-maths`;
     }
   }
-
-  const specificSubjectFilter =
-    subRaw && !["general", "maths", "mathematics", "biology", "science"].includes(subRaw)
-      ? subRaw
-      : "";
 
   return (questions || []).filter(q => {
     const qBucket = resolveQuestionBucket(q);
@@ -189,10 +183,7 @@ function filterQuestionsForStudent(questions, student) {
     const qSubNorm = normalizeSubjectLabel(q.subject || "").toLowerCase();
 
     if (clsNum >= 1 && clsNum <= 10) {
-      const sameClass = qBucket === `class-${clsNum}` || qClsNum === clsNum;
-      if (!sameClass) return false;
-      if (specificSubjectFilter && qSubNorm !== specificSubjectFilter) return false;
-      return true;
+      return qBucket === `class-${clsNum}` || qClsNum === clsNum;
     }
 
     if (clsNum >= 11 && clsNum <= 12) {
@@ -205,9 +196,7 @@ function filterQuestionsForStudent(questions, student) {
           !qSubNorm ||
           qSubNorm === "general" ||
           SENIOR_MATHS_SUBJECTS.map(x => x.toLowerCase()).includes(qSubNorm);
-        if (!validBucket || !allowedSub) return false;
-        if (specificSubjectFilter && qSubNorm !== specificSubjectFilter) return false;
-        return true;
+        return validBucket && allowedSub;
       }
 
       if (studentBucket.endsWith("-biology")) {
@@ -219,9 +208,7 @@ function filterQuestionsForStudent(questions, student) {
           !qSubNorm ||
           qSubNorm === "general" ||
           SENIOR_BIO_SUBJECTS.map(x => x.toLowerCase()).includes(qSubNorm);
-        if (!validBucket || !allowedSub) return false;
-        if (specificSubjectFilter && qSubNorm !== specificSubjectFilter) return false;
-        return true;
+        return validBucket && allowedSub;
       }
     }
 
@@ -286,8 +273,9 @@ window.fetchSchoolName = function (val) {
   const onlineSection = document.getElementById("online-payment-section");
 
   if (!val || val.trim().length < 4) {
-    if (display) display.innerText = "";
+    if (display) display.innerHTML = "";
     isOrganizerVerified = false;
+    verifiedSchoolName = "";
     if (modeBadge) modeBadge.innerText = "Exam Conduct Mode: ENTER ORGANIZER CODE FIRST";
     if (onlineSection) onlineSection.style.display = "none";
     return;
@@ -301,8 +289,10 @@ window.fetchSchoolName = function (val) {
     .then(res => res.json())
     .then(data => {
       if (data && data.status === "success") {
+        const cleanSchool = String(data.schoolName || "").trim();
+        verifiedSchoolName = cleanSchool;
         if (display) {
-          display.innerHTML = `✅ School Authorized: <strong style="color:#10b981;">${escapeHtml(data.schoolName)}</strong>`;
+          display.innerHTML = `✅ Authorized School: <strong style="color:#10b981; font-weight:800;">${escapeHtml(cleanSchool)}</strong>`;
         }
         if (modeBadge) {
           modeBadge.innerText = `EXAM CONDUCT MODE: ${String(data.examMode || "online").toUpperCase()}`;
@@ -314,14 +304,20 @@ window.fetchSchoolName = function (val) {
         }
         renderDynamicUPIQR();
       } else {
-        if (display) display.innerText = "❌ Invalid Organizer Code!";
+        if (display) {
+          display.innerHTML = `<strong style="color:#ef4444; font-weight:800;">❌ ${escapeHtml(data?.message || "Invalid Organizer Code!")}</strong>`;
+        }
         isOrganizerVerified = false;
+        verifiedSchoolName = "";
         if (onlineSection) onlineSection.style.display = "none";
       }
     })
     .catch(() => {
-      if (display) display.innerText = "⚠️ Unable to verify code right now.";
+      if (display) {
+        display.innerHTML = `<strong style="color:#f59e0b; font-weight:800;">⚠️ Unable to verify code right now.</strong>`;
+      }
       isOrganizerVerified = false;
+      verifiedSchoolName = "";
     });
 };
 
@@ -370,26 +366,33 @@ window.showReviewDetailsModal = function () {
     }
   }
 
-  const schoolNameDisplayElem = document.getElementById("school-name-display");
-  const schoolFullName = schoolNameDisplayElem
-    ? schoolNameDisplayElem.textContent.replace("✅ School Authorized: ", "")
-    : document.getElementById("org-code").value.toUpperCase();
   const selectedClassVal = document.getElementById("std-class").value;
   const isSenior = extractClassNumber(selectedClassVal) >= 11;
-  const streamVal = isSenior ? document.getElementById("std-stream")?.value || "" : "";
-  const subjectVal = isSenior ? document.getElementById("std-subject")?.value || "" : "";
+  const streamVal = isSenior ? (document.getElementById("std-stream")?.value || "").trim() : "";
+
+  if (isSenior && !streamVal) {
+    alert("⚠️ Please select your Academic Stream (Maths or Biology) for Class 11–12!");
+    document.getElementById("std-stream")?.focus();
+    return;
+  }
+
+  const schoolNameDisplayElem = document.getElementById("school-name-display");
+  const fallbackSchool = schoolNameDisplayElem
+    ? schoolNameDisplayElem.textContent.replace(/^✅\s*(School Authorized|Authorized School):\s*/i, "").trim()
+    : document.getElementById("org-code").value.toUpperCase();
+  const schoolFullName = verifiedSchoolName || fallbackSchool;
 
   const streamRow = isSenior
     ? `<div style="display: flex; gap: 12px; margin-bottom: 10px; border-bottom: 1px dashed #334155; padding-bottom: 8px; text-align: left;">
-        <span style="color: #94a3b8; width: 140px; flex-shrink: 0;">Stream / Subject :-</span>
-        <strong style="color: #c084fc;">${escapeHtml(streamVal)}${subjectVal ? ` (${escapeHtml(subjectVal)})` : ""}</strong>
+        <span style="color: #94a3b8; width: 140px; flex-shrink: 0;">Academic Stream :-</span>
+        <strong style="color: #c084fc; font-weight: 800;">${escapeHtml(streamVal)}</strong>
       </div>`
     : "";
 
   const reviewHtml = `
     <div style="display: flex; gap: 12px; margin-bottom: 10px; border-bottom: 1px dashed #334155; padding-bottom: 8px; text-align: left;">
       <span style="color: #94a3b8; width: 140px; flex-shrink: 0;">School Name :-</span> 
-      <strong style="color: #4ade80;">${escapeHtml(schoolFullName)}</strong>
+      <strong style="color: #4ade80; font-weight: 800;">${escapeHtml(schoolFullName)}</strong>
     </div>
     <div style="display: flex; gap: 12px; margin-bottom: 10px; border-bottom: 1px dashed #334155; padding-bottom: 8px; text-align: left;">
       <span style="color: #94a3b8; width: 140px; flex-shrink: 0;">Coordinator Code :-</span> 
@@ -462,8 +465,12 @@ window.submitStudentRegistration = function () {
 
   const classVal = document.getElementById("std-class")?.value || "";
   const isSenior = extractClassNumber(classVal) >= 11;
-  const streamVal = isSenior ? document.getElementById("std-stream")?.value || "" : "";
-  const subjectVal = isSenior ? document.getElementById("std-subject")?.value || streamVal : "";
+  const streamVal = isSenior ? (document.getElementById("std-stream")?.value || "").trim() : "";
+
+  if (isSenior && !streamVal) {
+    alert("⚠️ Please select your Academic Stream (Maths or Biology) for Class 11–12!");
+    return;
+  }
 
   const payload = {
     orgCode: (document.getElementById("org-code")?.value || "").trim().toUpperCase(),
@@ -473,7 +480,6 @@ window.submitStudentRegistration = function () {
     studentClass: classVal,
     rollNumber: (document.getElementById("std-roll")?.value || "").trim(),
     stream: streamVal,
-    subject: subjectVal,
     contactNumber: (document.getElementById("std-contact")?.value || "").trim(),
     paymentMode: payMode,
     utrNumber: utrInput || "NOT_PROVIDED"
@@ -558,7 +564,6 @@ function loadExamQuestionsForClass() {
   const params = new URLSearchParams();
   if (studentSessionData?.studentClass) params.set("studentClass", studentSessionData.studentClass);
   if (studentSessionData?.stream) params.set("stream", studentSessionData.stream);
-  if (studentSessionData?.subject) params.set("subject", studentSessionData.subject);
 
   const sessionToken = studentSessionData?.sessionToken || "";
   const url = `${SERVER_URL}/api/student/questions${params.toString() ? `?${params.toString()}` : ""}`;
@@ -731,7 +736,7 @@ function renderSubjectWiseScorecard(resData) {
         </tr>
         <tr>
           <td style="padding:5px 8px; border:1px solid #cbd5e1; background:#f8fafc; font-weight:700;">School Name</td>
-          <td colspan="3" style="padding:5px 8px; border:1px solid #cbd5e1;">${escapeHtml(resData.schoolName || resData.orgCode || "-")}</td>
+          <td colspan="3" style="padding:5px 8px; border:1px solid #cbd5e1;"><strong>${escapeHtml(resData.schoolName || resData.orgCode || "-")}</strong></td>
         </tr>
       </table>
     `;
@@ -845,7 +850,7 @@ window.printStudentScorecard = function () {
         table { width: 100%; border-collapse: collapse; }
       </style>
     </head>
-    <body>${escapeHtml(sheet.innerHTML) ? sheet.outerHTML : ""}</body>
+    <body>${sheet.outerHTML}</body>
     </html>
   `);
   win.document.close();
@@ -899,22 +904,13 @@ window.handlePaymentModeChange = mode => {
   }
 };
 
-window.handleStreamChange = streamVal => {
-  const subjectSelect = document.getElementById("std-subject");
-  if (!subjectSelect) return;
-  const isBio = String(streamVal || "").toLowerCase().includes("bio");
-  const list = isBio ? SENIOR_BIO_SUBJECTS : SENIOR_MATHS_SUBJECTS;
-  subjectSelect.innerHTML = list
-    .map(sub => `<option value="${escapeHtml(sub)}">${escapeHtml(sub)}</option>`)
-    .join("");
-};
-
 window.handleClassChange = val => {
   const isSenior = extractClassNumber(val) >= 11;
-  document.getElementById("senior-stream-container")?.classList.toggle("hidden", !isSenior);
+  const container = document.getElementById("senior-stream-container");
+  const streamSelect = document.getElementById("std-stream");
+  container?.classList.toggle("hidden", !isSenior);
   document.getElementById("stream-group")?.classList.toggle("hidden", !isSenior);
-  document.getElementById("subject-group")?.classList.toggle("hidden", !isSenior);
-  if (isSenior && typeof window.handleStreamChange === "function") {
-    window.handleStreamChange(document.getElementById("std-stream")?.value || "Maths");
+  if (isSenior && streamSelect) {
+    streamSelect.value = "";
   }
 };
