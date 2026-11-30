@@ -124,18 +124,39 @@ hr {
   margin: 15px 0;
 }
 
-/* Blink indicator for new users / guides / actions */
+/* Blink indicator for unread count / Chat Support button */
 @keyframes blinkPulse {
   0%, 100% {
     opacity: 1;
     transform: scale(1);
-    box-shadow: 0 0 0 0 rgba(250, 204, 21, 0.7);
+    box-shadow: 0 0 0 0 rgba(250, 204, 21, 0.75);
   }
   50% {
-    opacity: 0.35;
-    transform: scale(1.03);
-    box-shadow: 0 0 12px 2px rgba(250, 204, 21, 0.45);
+    opacity: 0.72;
+    transform: scale(1.04);
+    box-shadow: 0 0 12px 2px rgba(250, 204, 21, 0.5);
   }
+}
+
+@keyframes nvmsOrgChatBlink {
+  0%, 100% {
+    background-color: #0284c7;
+    color: #ffffff;
+    box-shadow: 0 0 0 0 rgba(250, 204, 21, 0.9), 0 0 12px rgba(250, 204, 21, 0.85);
+    transform: scale(1);
+  }
+  50% {
+    background-color: #facc15;
+    color: #090d16;
+    box-shadow: 0 0 0 6px rgba(250, 204, 21, 0), 0 0 18px rgba(250, 204, 21, 1);
+    transform: scale(1.05);
+  }
+}
+
+.org-chat-btn-blink {
+  animation: nvmsOrgChatBlink 0.9s infinite ease-in-out !important;
+  border: 1px solid #fef08a !important;
+  font-weight: 900 !important;
 }
 
 .blink-badge {
@@ -145,29 +166,32 @@ hr {
   background: rgba(250, 204, 21, 0.16);
   color: #facc15;
   border: 1px solid #facc15;
-  padding: 3px 9px;
+  padding: 2px 8px;
   border-radius: 999px;
   font-size: 10px;
   font-weight: 800;
-  letter-spacing: 0.6px;
+  letter-spacing: 0.5px;
   animation: blinkPulse 1.2s infinite ease-in-out;
+}
+
+/* Status icon kept static (no blink) */
+.blink-dot,
+.wa-notif-wrap,
+.wa-notif-dot,
+.blink-alert-box,
+#org-chat-panel-header,
+#org-chat-panel-header * {
+  animation: none !important;
 }
 
 .blink-dot {
   width: 9px;
   height: 9px;
   border-radius: 50%;
-  background: #facc15;
+  background: #4ade80;
   display: inline-block;
-  animation: blinkPulse 1.2s infinite ease-in-out;
 }
 
-.blink-alert-box {
-  border-color: #f59e0b !important;
-  animation: blinkPulse 1.5s infinite ease-in-out;
-}
-
-/* WhatsApp-style notification icon & badge */
 .wa-notif-wrap {
   position: relative;
   display: inline-flex;
@@ -177,17 +201,14 @@ hr {
   height: 34px;
   border-radius: 50%;
   background: #1e293b;
-  border: 1px solid #25d366;
-  color: #facc15;
+  border: 1px solid #334155;
+  color: #e2e8f0;
   font-size: 16px;
   cursor: pointer;
-  animation: blinkPulse 1.3s infinite ease-in-out;
 }
 
 .wa-notif-badge {
-  position: absolute;
-  top: -6px;
-  right: -6px;
+  position: relative;
   min-width: 18px;
   height: 18px;
   padding: 0 5px;
@@ -200,15 +221,6 @@ hr {
   align-items: center;
   justify-content: center;
   border: 1.5px solid #0f172a;
-}
-
-.wa-notif-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: #25d366;
-  display: inline-block;
-  animation: blinkPulse 1.2s infinite ease-in-out;
 }
 
 /* Text-message style support chat */
