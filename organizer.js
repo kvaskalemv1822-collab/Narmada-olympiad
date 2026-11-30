@@ -111,6 +111,26 @@ function syncUpiInputs(upiVal, forceOverwrite = false) {
   }
 }
 
+function updatePrincipalPermissionUi(isApproved, noteText = "") {
+  const permChk = document.getElementById("principal-perm-checkbox");
+  const statusEl = document.getElementById("principal-perm-status");
+  const approved = !!isApproved;
+
+  if (permChk && document.activeElement !== permChk) {
+    permChk.checked = approved;
+  }
+  if (statusEl) {
+    if (noteText) {
+      statusEl.textContent = noteText;
+    } else {
+      statusEl.textContent = approved
+        ? "Status: Principal authorization verified & saved"
+        : "Status: Pending confirmation";
+    }
+    statusEl.style.color = approved ? "#4ade80" : "#94a3b8";
+  }
+}
+
 function getConfiguredTotalMarks(student) {
   const fromStudent = Number(student?.totalMarks || student?.totalQuestions);
   if (fromStudent > 0) return fromStudent;
@@ -201,6 +221,7 @@ function mergeServerOrgProfile(serverOrg, fallbackCode) {
     .toUpperCase();
   const localUpi = codeKey ? (localStorage.getItem(`nvmso_org_upi_${codeKey}`) || "").trim() : "";
   const localMode = codeKey ? (localStorage.getItem(`nvmso_org_mode_${codeKey}`) || "").trim() : "";
+  const localPerm = codeKey ? localStorage.getItem(`nvmso_org_perm_${codeKey}`) === "true" : false;
 
   const resolvedMode = normalizeMode(
     serverOrg?.examMode,
@@ -211,11 +232,21 @@ function mergeServerOrgProfile(serverOrg, fallbackCode) {
   const currentUpi = String(currentOrg?.upiId || currentOrg?.payoutUpi || "").trim();
   const resolvedUpi = serverUpi || currentUpi || localUpi;
 
+  const resolvedPrincipalApproved =
+    typeof serverOrg?.principalApproved === "boolean"
+      ? serverOrg.principalApproved
+      : typeof currentOrg?.principalApproved === "boolean"
+      ? currentOrg.principalApproved
+      : localPerm;
+
   if (codeKey && resolvedUpi) {
     localStorage.setItem(`nvmso_org_upi_${codeKey}`, resolvedUpi);
   }
   if (codeKey && resolvedMode) {
     localStorage.setItem(`nvmso_org_mode_${codeKey}`, resolvedMode);
+  }
+  if (codeKey) {
+    localStorage.setItem(`nvmso_org_perm_${codeKey}`, String(!!resolvedPrincipalApproved));
   }
 
   return {
@@ -225,7 +256,8 @@ function mergeServerOrgProfile(serverOrg, fallbackCode) {
     orgCode: codeKey,
     examMode: resolvedMode,
     upiId: resolvedUpi,
-    payoutUpi: resolvedUpi
+    payoutUpi: resolvedUpi,
+    principalApproved: !!resolvedPrincipalApproved
   };
 }
 
@@ -481,14 +513,18 @@ function loadDashboardView() {
   const orgCodeKey = getOrgCodeUpper();
   const schoolNameEl = document.getElementById("display-school-name");
   const orgCodeEl = document.getElementById("display-org-code");
-  const permChk = document.getElementById("principal-perm-checkbox");
   const modeSelect = document.getElementById("org-exam-mode-select");
   const activeMode = normalizeMode(currentOrg.examMode);
 
+  const localPerm = orgCodeKey ? localStorage.getItem(`nvmso_org_perm_${orgCodeKey}`) === "true" : false;
+  const isPermApproved =
+    typeof currentOrg?.principalApproved === "boolean" ? currentOrg.principalApproved : localPerm;
+  currentOrg.principalApproved = !!isPermApproved;
+
   if (schoolNameEl) schoolNameEl.textContent = currentOrg.schoolName || "Associated School";
   if (orgCodeEl) orgCodeEl.textContent = orgCodeKey;
-  if (permChk) permChk.checked = !!currentOrg.principalApproved;
   if (modeSelect) modeSelect.value = activeMode;
+  updatePrincipalPermissionUi(!!isPermApproved);
 
   const activeUpi = String(
     currentOrg?.upiId ||
@@ -639,10 +675,26 @@ window.saveOrganizerUpi = function () {
 };
 
 window.togglePrincipalPermission = function (isChecked) {
-  if (!currentOrg || !orgToken) return;
+  if (!currentOrg) return;
+  if (!orgToken) {
+    alert("🔒 Valid coordinator session required! Please login again.");
+    return;
+  }
+
   const orgCodeKey = getOrgCodeUpper();
+  const prevState = !!currentOrg.principalApproved;
+  const nextState = !!isChecked;
   const upiIdVal = getSavedUpi(orgCodeKey);
   const cleanMode = normalizeMode(currentOrg.examMode);
+
+  currentOrg.principalApproved = nextState;
+  if (orgCodeKey) {
+    localStorage.setItem(`nvmso_org_perm_${orgCodeKey}`, String(nextState));
+  }
+  updatePrincipalPermissionUi(
+    nextState,
+    nextState ? "Status: Saving verification..." : "Status: Updating status..."
+  );
 
   fetch(`${SERVER_URL}/api/organizer/update_profile`, {
     method: "POST",
@@ -650,7 +702,7 @@ window.togglePrincipalPermission = function (isChecked) {
     body: JSON.stringify({
       orgCode: orgCodeKey,
       examMode: cleanMode,
-      principalApproved: !!isChecked,
+      principalApproved: nextState,
       upiId: upiIdVal,
       payoutUpi: upiIdVal
     })
@@ -663,11 +715,34 @@ window.togglePrincipalPermission = function (isChecked) {
       return res.json();
     })
     .then(data => {
-      if (data && data.status === "success") {
-        currentOrg.principalApproved = !!isChecked;
+      if (!data) return;
+      if (data.status === "success") {
+        const confirmedState =
+          typeof data.data?.principalApproved === "boolean"
+            ? data.data.principalApproved
+            : nextState;
+        currentOrg.principalApproved = !!confirmedState;
+        if (orgCodeKey) {
+          localStorage.setItem(`nvmso_org_perm_${orgCodeKey}`, String(!!confirmedState));
+        }
+        updatePrincipalPermissionUi(!!confirmedState);
+      } else {
+        currentOrg.principalApproved = prevState;
+        if (orgCodeKey) {
+          localStorage.setItem(`nvmso_org_perm_${orgCodeKey}`, String(prevState));
+        }
+        updatePrincipalPermissionUi(prevState);
+        alert("⚠️ Could not save Principal approval: " + (data?.message || "Server rejected update"));
       }
     })
-    .catch(() => {});
+    .catch(() => {
+      currentOrg.principalApproved = prevState;
+      if (orgCodeKey) {
+        localStorage.setItem(`nvmso_org_perm_${orgCodeKey}`, String(prevState));
+      }
+      updatePrincipalPermissionUi(prevState);
+      alert("❌ Network error while saving Principal approval.");
+    });
 };
 
 function updateSettlementCardDisplay(netPayableToNvms, refComm, isSettled) {
@@ -818,6 +893,7 @@ function fetchRegisteredStudentsList() {
         if (modeSelect && document.activeElement !== modeSelect) {
           modeSelect.value = normalizeMode(currentOrg.examMode);
         }
+        updatePrincipalPermissionUi(!!currentOrg.principalApproved);
         syncUpiInputs(getSavedUpi(orgCodeKey), false);
         applyPortalFeeLabels();
       }
@@ -897,127 +973,64 @@ function renderDynamicFinancialAction(netPayable, refComm, isSettled, adminUpi) 
   const actionContainer = document.getElementById("dynamic-financial-action-container");
   if (!actionContainer) return;
 
-  const activePayoutInput = document.getElementById("payout-upi-input");
-  const activeAmountInput = document.getElementById("payout-amount-input");
-  const userIsTypingPayoutUpi =
-    activePayoutInput && document.activeElement === activePayoutInput;
-  const userIsTypingPayoutAmt =
-    activeAmountInput && document.activeElement === activeAmountInput;
-
-  const preservedPayoutUpi = activePayoutInput
-    ? activePayoutInput.value.trim()
-    : String(currentOrg?.upiId || currentOrg?.payoutUpi || "").trim();
-
-  const preservedPayoutAmt = activeAmountInput
-    ? activeAmountInput.value
-    : String(refComm || "");
-
-  const upiPayLink = buildSafeUpiHref(adminUpi, "NVMSO Central Admin", netPayable);
-
+  const savedUpi = getSavedUpi();
   if (netPayable > 0) {
-    const existingUtrVal = (document.getElementById("settlement-utr-input")?.value || "").trim();
-    const existingAmtVal = Number(document.getElementById("settlement-amount-input")?.value) || netPayable;
+    const upiHref = buildSafeUpiHref(adminUpi, "NVMSO Central Admin", netPayable);
     actionContainer.innerHTML = `
-      <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+      <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px;">
         <div>
-          <p style="font-size: 13px; color: #f87171; font-weight: bold; margin: 0;">Pay to NVMS (Net Payable Settlement):</p>
-          <h2 style="color: #f87171; margin: 5px 0 0 0;">₹${netPayable}</h2>
+          <p style="margin:0; font-size:13px; color:#f87171; font-weight:700;">Net Payable to NVMS: ₹${netPayable}</p>
+          <small style="color:#94a3b8;">Admin UPI: <code style="color:#facc15;">${escapeHtml(adminUpi)}</code></small>
         </div>
-        <div>
-          ${
-            upiPayLink
-              ? `<a href="${escapeHtml(upiPayLink)}" rel="noopener noreferrer" class="btn-primary" style="background: #10b981; padding: 8px 14px; font-size: 12px; text-decoration: none; display: inline-block; border-radius: 6px; font-weight: bold;">📲 Pay ₹${netPayable} to NVMS</a>`
-              : `<span style="font-size:12px; color:#facc15;">Admin UPI: ${escapeHtml(adminUpi)}</span>`
-          }
-        </div>
-      </div>
-      <div style="margin-top: 12px; border-top: 1px dashed #334155; padding-top: 10px; display: flex; gap: 10px; flex-wrap: wrap;">
-        <input type="text" id="settlement-utr-input" value="${escapeHtml(existingUtrVal)}" placeholder="Enter UTR No after paying to NVMS" style="flex: 1; min-width: 180px;">
-        <input type="number" id="settlement-amount-input" value="${existingAmtVal}" style="width: 110px;">
-        <button type="button" onclick="submitSettlementProof(${netPayable})" class="btn-primary" style="background: #0284c7; width: auto; cursor:pointer;">Submit UTR</button>
+        ${upiHref ? `<a href="${upiHref}" style="background:#10b981; color:#fff; padding:10px 16px; border-radius:6px; text-decoration:none; font-size:12px; font-weight:700;">📲 Pay ₹${netPayable} via UPI</a>` : ""}
       </div>
     `;
-    return;
+  } else {
+    actionContainer.innerHTML = `
+      <div style="display:flex; flex-wrap:wrap; align-items:flex-end; gap:12px;">
+        <div style="flex:1; min-width:240px;">
+          <label for="payout-upi-input" style="color:#c084fc;">Referral Commission Payout UPI ID (Edit for New UPI):</label>
+          <input type="text" id="payout-upi-input" value="${escapeHtml(savedUpi)}" placeholder="Enter new or registered UPI ID (e.g. name@okaxis)">
+          <small id="payout-active-upi-note" style="display:block; margin-top:4px; font-size:11px; color:${savedUpi ? "#4ade80" : "#94a3b8"};">${savedUpi ? `Active Saved UPI: ${escapeHtml(savedUpi)}` : "Active Saved UPI: Not set"}</small>
+        </div>
+        <div style="width:180px;">
+          <label for="payout-amount-input" style="color:#facc15;">Payout Amount (₹):</label>
+          <input type="number" id="payout-amount-input" min="1" step="1" placeholder="Amount">
+        </div>
+        <button type="button" id="btn-request-ref-payout" onclick="submitOrganizerPayoutRequest()" class="btn-primary" style="background:#c084fc; color:#020617; width:auto; padding:12px 18px; cursor:pointer;">💸 Request Referral Payout</button>
+      </div>
+    `;
   }
-
-  const savedUpi = String(
-    currentOrg?.upiId ||
-    currentOrg?.payoutUpi ||
-    (getOrgCodeUpper() ? localStorage.getItem(`nvmso_org_upi_${getOrgCodeUpper()}`) : "") ||
-    ""
-  ).trim();
-
-  const displayUpiValue = userIsTypingPayoutUpi
-    ? preservedPayoutUpi
-    : preservedPayoutUpi || savedUpi;
-
-  const displayAmtValue = userIsTypingPayoutAmt
-    ? preservedPayoutAmt
-    : preservedPayoutAmt || String(refComm || "");
-
-  actionContainer.innerHTML = `
-    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
-      <div>
-        <p style="font-size: 13px; color: #4ade80; font-weight: bold; margin: 0;">Referral Commission Settlement:</p>
-        <h2 style="color: #4ade80; margin: 5px 0 0 0;">₹${refComm}</h2>
-      </div>
-      <span style="font-size: 12px; color: ${isSettled ? "#4ade80" : "#cbd5e1"};">
-        ${isSettled ? "Settlement Completed" : "Enter a new or saved UPI ID below to request payout"}
-      </span>
-    </div>
-    <div style="border-top: 1px dashed #334155; padding-top: 12px; margin-top: 12px; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px;">
-      <div style="flex: 1; min-width: 240px;">
-        <label for="payout-upi-input" style="display:block; font-size:12px; color:#c084fc; margin-bottom:4px;">Referral Payout UPI ID (New UPI allowed):</label>
-        <input type="text" id="payout-upi-input" value="${escapeHtml(displayUpiValue)}" placeholder="Enter new UPI ID (e.g. coordinator@okaxis)">
-      </div>
-      <div style="width: 160px;">
-        <label for="payout-amount-input" style="display:block; font-size:12px; color:#facc15; margin-bottom:4px;">Amount (₹):</label>
-        <input type="number" id="payout-amount-input" min="1" step="1" value="${escapeHtml(displayAmtValue)}" placeholder="Amount">
-      </div>
-      <button type="button" id="btn-request-ref-payout" onclick="submitOrganizerPayoutRequest()" class="btn-primary" style="background: #c084fc; color: #020617; width: auto; padding: 10px 16px; cursor: pointer;">💸 Request Referral Payout</button>
-    </div>
-    <small id="payout-active-upi-note" style="display:block; margin-top:6px; font-size:11px; color:${savedUpi ? "#4ade80" : "#94a3b8"};">
-      ${savedUpi ? `Active Saved UPI: ${escapeHtml(savedUpi)}` : "Active Saved UPI: Not set"}
-    </small>
-  `;
 }
 
 window.submitOrganizerPayoutRequest = function () {
-  if (!currentOrg) return;
-  if (!orgToken) {
+  if (!currentOrg || !orgToken) {
     alert("🔒 Valid coordinator session required! Please login again.");
     return;
   }
-
   const orgCodeKey = getOrgCodeUpper();
-  const payoutInput = document.getElementById("payout-upi-input");
-  const amtInput = document.getElementById("payout-amount-input");
-  const fallbackRef = Number(
-    (document.getElementById("fin-ref-comm")?.textContent || "0").replace(/[^\d.]/g, "")
-  ) || 0;
+  const upiVal = (document.getElementById("payout-upi-input")?.value || getSavedUpi(orgCodeKey)).trim();
+  const amtVal = Number(document.getElementById("payout-amount-input")?.value || 0);
 
-  const enteredUpi = (payoutInput ? payoutInput.value : "").trim();
-  const amount = amtInput && amtInput.value !== "" ? Number(amtInput.value) : fallbackRef;
-
-  if (!enteredUpi || !enteredUpi.includes("@")) {
-    alert("⚠️ Please enter a valid UPI ID containing '@' (e.g. name@okaxis or name@ybl).");
-    payoutInput?.focus();
+  if (!upiVal || !upiVal.includes("@")) {
+    alert("⚠️ Please enter a valid UPI ID.");
     return;
   }
-  if (!amount || amount <= 0) {
-    alert("⚠️ Referral payout amount must be greater than ₹0.");
-    amtInput?.focus();
+  if (!amtVal || amtVal <= 0) {
+    alert("⚠️ Please enter a valid payout amount.");
     return;
   }
+
+  persistUpiEverywhere(upiVal, orgCodeKey);
+  syncUpiInputs(upiVal, true);
 
   fetch(`${SERVER_URL}/api/organizer/request_payout`, {
     method: "POST",
     headers: getOrgHeaders(true),
     body: JSON.stringify({
       orgCode: orgCodeKey,
-      upiId: enteredUpi,
-      payoutUpi: enteredUpi,
-      amount: amount
+      upiId: upiVal,
+      amount: amtVal
     })
   })
     .then(async res => {
@@ -1030,80 +1043,22 @@ window.submitOrganizerPayoutRequest = function () {
     .then(data => {
       if (!data) return;
       if (data.status === "success") {
-        const finalUpi = String(
-          data.data?.upiId || data.data?.payoutUpi || data.upiId || enteredUpi
-        ).trim();
-        persistUpiEverywhere(finalUpi, orgCodeKey);
-        syncUpiInputs(finalUpi, true);
-        alert(`✅ Referral payout request (₹${amount}) sent with UPI ID: ${finalUpi}`);
-        fetchRegisteredStudentsList();
+        alert(`✅ Payout request of ₹${amtVal} submitted to ${upiVal}.`);
       } else {
-        alert("❌ " + (data.message || "Could not submit referral payout request."));
+        alert("⚠️ " + (data?.message || "Could not submit payout request."));
       }
     })
-    .catch(() => {
-      alert("❌ Network error while submitting referral payout request.");
-    });
-};
-
-window.submitSettlementProof = function (netPayable) {
-  if (!currentOrg || !orgToken) return;
-  const orgCodeKey = getOrgCodeUpper();
-  const utrInput = document.getElementById("settlement-utr-input");
-  const amtInput = document.getElementById("settlement-amount-input");
-  const utrNo = (utrInput?.value || "").trim();
-  const amount = Number(amtInput?.value || netPayable || 0);
-
-  if (!utrNo || utrNo.length < 6) {
-    alert("⚠️ Please enter a valid UTR number (minimum 6 characters).");
-    utrInput?.focus();
-    return;
-  }
-  if (!amount || amount <= 0) {
-    alert("⚠️ Please enter a valid settlement amount.");
-    amtInput?.focus();
-    return;
-  }
-
-  fetch(`${SERVER_URL}/api/organizer/submit_settlement`, {
-    method: "POST",
-    headers: getOrgHeaders(true),
-    body: JSON.stringify({
-      orgCode: orgCodeKey,
-      utrNumber: utrNo,
-      amount: amount
-    })
-  })
-    .then(async res => {
-      if (res.status === 401) {
-        handleUnauthorizedSession();
-        return null;
-      }
-      return res.json();
-    })
-    .then(data => {
-      if (!data) return;
-      if (data.status === "success") {
-        alert("✅ Settlement proof submitted!");
-        fetchRegisteredStudentsList();
-      } else {
-        alert("❌ " + (data.message || "Failed to submit settlement proof."));
-      }
-    })
-    .catch(() => alert("❌ Network error while submitting settlement proof."));
+    .catch(() => alert("❌ Network error while requesting payout."));
 };
 
 window.approveStudentCashEntry = function (studentId) {
   if (!studentId || !orgToken) return;
   const orgCodeKey = getOrgCodeUpper();
 
-  fetch(`${SERVER_URL}/api/organizer/approve_cash`, {
+  fetch(`${SERVER_URL}/api/organizer/approve_student`, {
     method: "POST",
     headers: getOrgHeaders(true),
-    body: JSON.stringify({
-      orgCode: orgCodeKey,
-      studentId: studentId
-    })
+    body: JSON.stringify({ orgCode: orgCodeKey, studentId })
   })
     .then(async res => {
       if (res.status === 401) {
@@ -1117,10 +1072,10 @@ window.approveStudentCashEntry = function (studentId) {
       if (data.status === "success") {
         fetchRegisteredStudentsList();
       } else {
-        alert("❌ " + (data.message || "Could not approve cash entry."));
+        alert("⚠️ " + (data?.message || "Could not approve student entry."));
       }
     })
-    .catch(() => alert("❌ Network error while approving cash entry."));
+    .catch(() => alert("❌ Network error while approving student."));
 };
 
 window.toggleOrganizerChatBox = function () {
@@ -1128,17 +1083,25 @@ window.toggleOrganizerChatBox = function () {
   const icon = document.getElementById("chat-toggle-icon");
   if (!area) return;
   const isHidden = area.classList.contains("hidden");
-  area.classList.toggle("hidden", !isHidden);
-  if (icon) icon.textContent = isHidden ? "▲ Close Chat" : "▼ Open Chat";
-  if (isHidden) fetchOrganizerChatMessages();
+  if (isHidden) {
+    area.classList.remove("hidden");
+    if (icon) icon.textContent = "▲ Hide Chat";
+    fetchOrganizerChatMessages();
+  } else {
+    area.classList.add("hidden");
+    if (icon) icon.textContent = "▼ Open Chat";
+  }
 };
 
 window.openOrganizerChatFromHeader = function () {
   const area = document.getElementById("organizer-chat-collapsible-area");
   const icon = document.getElementById("chat-toggle-icon");
-  area?.classList.remove("hidden");
-  if (icon) icon.textContent = "▲ Close Chat";
-  document.getElementById("organizer-support-chat-section")?.scrollIntoView({ behavior: "smooth" });
+  const section = document.getElementById("organizer-support-chat-section");
+  if (area && area.classList.contains("hidden")) {
+    area.classList.remove("hidden");
+    if (icon) icon.textContent = "▲ Hide Chat";
+  }
+  section?.scrollIntoView({ behavior: "smooth" });
   fetchOrganizerChatMessages();
 };
 
@@ -1147,7 +1110,7 @@ function fetchOrganizerChatMessages() {
   if (!box || !currentOrg || !orgToken) return;
   const orgCodeKey = getOrgCodeUpper();
 
-  fetch(`${SERVER_URL}/api/organizer/query_messages`, {
+  fetch(`${SERVER_URL}/api/organizer/chat/messages`, {
     method: "POST",
     headers: getOrgHeaders(true),
     body: JSON.stringify({ orgCode: orgCodeKey })
@@ -1168,13 +1131,13 @@ function fetchOrganizerChatMessages() {
       }
       box.innerHTML = msgs
         .map(m => {
-          const sender = m.isAdmin ? "Central Admin" : escapeHtml(m.senderName || m.sender || "Coordinator");
-          const text = escapeHtml(m.text || m.message || "");
-          const safeImg = isSafeMediaUrl(m.imageUrl);
+          const sender = escapeHtml(m.sender || "Support");
+          const text = escapeHtml(m.message || m.text || "");
+          const safeImg = isSafeMediaUrl(m.imageUrl || m.photo);
           const imgHtml = safeImg
-            ? `<div style="margin-top:6px;"><img src="${escapeHtml(safeImg)}" alt="Attachment" style="max-width:180px; border-radius:6px;"></div>`
+            ? `<div style="margin-top:6px;"><img src="${safeImg}" alt="Attachment" style="max-width:180px; border-radius:6px;"></div>`
             : "";
-          return `<div style="margin-bottom:8px; padding:8px; background:#020617; border-radius:6px; border:1px solid #1e293b;"><strong style="color:#38bdf8; font-size:12px;">${sender}:</strong> <span style="font-size:13px; color:#e2e8f0;">${text}</span>${imgHtml}</div>`;
+          return `<div style="margin-bottom:8px; padding:8px; background:#020617; border-radius:6px; border:1px solid #1e293b;"><strong style="color:#38bdf8; font-size:12px;">${sender}:</strong> <span style="font-size:12px; color:#e2e8f0;">${text}</span>${imgHtml}</div>`;
         })
         .join("");
       box.scrollTop = box.scrollHeight;
@@ -1182,66 +1145,50 @@ function fetchOrganizerChatMessages() {
     .catch(() => {});
 }
 
-window.sendOrganizerQuery = function () {
+window.sendOrganizerQuery = async function () {
   if (!currentOrg || !orgToken) return;
+  const input = document.getElementById("organizer-chat-input");
+  const fileInput = document.getElementById("organizer-chat-file");
+  const message = (input?.value || "").trim();
+  const file = fileInput?.files?.[0] || null;
+
+  if (!message && !file) return;
+
+  let photoData = "";
+  if (file) {
+    photoData = await new Promise(resolve => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.onerror = () => resolve("");
+      reader.readAsDataURL(file);
+    });
+  }
+
   const orgCodeKey = getOrgCodeUpper();
-  const inputEl = document.getElementById("organizer-chat-input");
-  const fileEl = document.getElementById("organizer-chat-file");
-  const messageText = (inputEl?.value || "").trim();
-  const fileObj = fileEl?.files?.[0] || null;
-
-  if (!messageText && !fileObj) {
-    alert("⚠️ Please type a message or choose an image.");
-    return;
-  }
-
-  if (fileObj) {
-    if (!/^image\/(png|jpeg|jpg|gif|webp)$/i.test(fileObj.type)) {
-      alert("⚠️ Only PNG, JPG, GIF, or WEBP images are allowed.");
-      return;
-    }
-    if (fileObj.size > 2 * 1024 * 1024) {
-      alert("⚠️ Image must be smaller than 2 MB.");
-      return;
-    }
-  }
-
-  const sendPayload = imageDataUrl => {
-    fetch(`${SERVER_URL}/api/organizer/send_query`, {
-      method: "POST",
-      headers: getOrgHeaders(true),
-      body: JSON.stringify({
-        orgCode: orgCodeKey,
-        senderName: `${currentOrg?.schoolName || "Coordinator"} (${orgCodeKey})`,
-        message: messageText,
-        imageUrl: imageDataUrl || ""
-      })
+  fetch(`${SERVER_URL}/api/organizer/chat/send`, {
+    method: "POST",
+    headers: getOrgHeaders(true),
+    body: JSON.stringify({
+      orgCode: orgCodeKey,
+      message,
+      photo: photoData
     })
-      .then(async res => {
-        if (res.status === 401) {
-          handleUnauthorizedSession();
-          return null;
-        }
-        return res.json();
-      })
-      .then(data => {
-        if (!data) return;
-        if (data.status === "success") {
-          if (inputEl) inputEl.value = "";
-          if (fileEl) fileEl.value = "";
-          fetchOrganizerChatMessages();
-        } else {
-          alert("❌ " + (data.message || "Failed to send message."));
-        }
-      })
-      .catch(() => alert("❌ Network error while sending message."));
-  };
-
-  if (fileObj) {
-    const reader = new FileReader();
-    reader.onload = () => sendPayload(String(reader.result || ""));
-    reader.readAsDataURL(fileObj);
-  } else {
-    sendPayload("");
-  }
+  })
+    .then(async res => {
+      if (res.status === 401) {
+        handleUnauthorizedSession();
+        return null;
+      }
+      return res.json();
+    })
+    .then(data => {
+      if (data && data.status === "success") {
+        if (input) input.value = "";
+        if (fileInput) fileInput.value = "";
+        fetchOrganizerChatMessages();
+      } else {
+        alert("⚠️ " + (data?.message || "Could not send message."));
+      }
+    })
+    .catch(() => alert("❌ Network error while sending message."));
 };
