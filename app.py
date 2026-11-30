@@ -204,6 +204,13 @@ def _parse_bool_flag(val):
     return None
 
 
+def _normalize_exam_mode(val) -> str:
+    low = str(val or "").strip().lower()
+    if low in ("online", "offline"):
+        return low
+    return ""
+
+
 @app.after_request
 def apply_security_headers(response):
     response.headers["X-Content-Type-Options"] = "nosniff"
@@ -416,9 +423,7 @@ def _sanitize_org_profile(org_code: str, od: dict) -> dict:
     clean.pop("pin", None)
     clean["code"] = org_code
     clean["orgCode"] = org_code
-    clean["examMode"] = str(clean.get("examMode") or "online").strip().lower()
-    if clean["examMode"] not in ("online", "offline"):
-        clean["examMode"] = "online"
+    clean["examMode"] = _normalize_exam_mode(clean.get("examMode"))
     upi_val = str(clean.get("upiId") or clean.get("payoutUpi") or "").strip()
     clean["upiId"] = upi_val
     clean["payoutUpi"] = upi_val
@@ -428,9 +433,7 @@ def _sanitize_org_profile(org_code: str, od: dict) -> dict:
 
 def _compute_org_ledger_totals(org_code: str, org_raw: dict, students: list, g_cfg: dict):
     approved = [s for s in students if s.get("paymentStatus") == "Approved" or s.get("paymentVerified") is True]
-    exam_mode = str(org_raw.get("examMode") or "online").strip().lower()
-    if exam_mode not in ("online", "offline"):
-        exam_mode = "online"
+    exam_mode = _normalize_exam_mode(org_raw.get("examMode"))
 
     online_fee = int(g_cfg.get("onlineFee", 100) or 100)
     offline_fee = int(g_cfg.get("offlineFee", 120) or 120)
@@ -606,7 +609,7 @@ def verify_school_code():
             config_doc = db.collection("settings").document("portal_config").get()
             g_cfg = config_doc.to_dict() if config_doc.exists else {}
 
-            exam_mode = (org_data.get("examMode") or "online").lower()
+            exam_mode = _normalize_exam_mode(org_data.get("examMode"))
             fee = g_cfg.get("offlineFee", 120) if exam_mode == "offline" else g_cfg.get("onlineFee", 100)
 
             return jsonify({
@@ -768,10 +771,10 @@ def student_login():
         if org_doc.exists:
             org_d = org_doc.to_dict()
             s_data["schoolName"] = org_d.get("schoolName", org_code)
-            s_data["examMode"] = (org_d.get("examMode") or "online").lower()
+            s_data["examMode"] = _normalize_exam_mode(org_d.get("examMode"))
         else:
             s_data["schoolName"] = org_code
-            s_data["examMode"] = (s_data.get("examMode") or "online").lower()
+            s_data["examMode"] = _normalize_exam_mode(s_data.get("examMode"))
 
         s_data.pop("submittedAnswers", None)
         s_data["id"] = student_doc.id
@@ -1271,8 +1274,8 @@ def organizer_login():
         org_ref = db.collection("organizers").document(org_code)
         login_update = {}
         if "examMode" in data and data.get("examMode"):
-            selected_mode = str(data.get("examMode")).strip().lower()
-            if selected_mode in ("online", "offline"):
+            selected_mode = _normalize_exam_mode(data.get("examMode"))
+            if selected_mode:
                 login_update["examMode"] = selected_mode
         if login_update:
             org_ref.set(login_update, merge=True)
@@ -1363,7 +1366,7 @@ def organizer_register():
             "password": generate_password_hash(password),
             "pin": generate_password_hash(pin),
             "refCode": ref_code,
-            "examMode": "online",
+            "examMode": "",
             "upiId": "",
             "payoutUpi": "",
             "principalApproved": False,
@@ -1394,9 +1397,7 @@ def organizer_update_profile():
         update_fields = {}
 
         if "examMode" in data and data.get("examMode") is not None:
-            exam_mode = str(data.get("examMode", "online")).strip().lower()
-            if exam_mode not in ("online", "offline"):
-                exam_mode = "online"
+            exam_mode = _normalize_exam_mode(data.get("examMode"))
             update_fields["examMode"] = exam_mode
 
         upi_raw = data.get("upiId") if "upiId" in data else (
