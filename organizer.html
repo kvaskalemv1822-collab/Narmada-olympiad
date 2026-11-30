@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=1280, initial-scale=1.0, maximum-scale=2.0, user-scalable=yes">
   <title>NVMSO - School Coordinator Panel</title>
-  <link rel="stylesheet" href="organizer.css?v=44">
+  <link rel="stylesheet" href="organizer.css?v=45">
   <style>
     .nvms-logo-title span:nth-child(1) { color: #38bdf8; }
     .nvms-logo-title span:nth-child(2) { color: #4ade80; }
@@ -175,9 +175,12 @@
 
       <hr style="border-color:#1e293b; margin: 15px 0;">
 
-      <div style="display:flex; align-items:center; gap:12px; background:#020617; padding:15px; border-radius:8px; border:1px solid #334155;">
-        <input type="checkbox" id="principal-perm-checkbox" style="width:22px; height:22px; cursor:pointer;" onchange="togglePrincipalPermission(this.checked)">
-        <label for="principal-perm-checkbox" style="margin-bottom:0; cursor:pointer; color:#e2e8f0; font-size:13px;">I verify that the School Principal approval signed authorization certificate has been uploaded/confirmed.</label>
+      <div style="background:#020617; padding:15px; border-radius:8px; border:1px solid #334155;">
+        <div style="display:flex; align-items:center; gap:12px;">
+          <input type="checkbox" id="principal-perm-checkbox" style="width:22px; height:22px; cursor:pointer;" onchange="togglePrincipalPermission(this.checked)">
+          <label for="principal-perm-checkbox" style="margin-bottom:0; cursor:pointer; color:#e2e8f0; font-size:13px;">I verify that the School Principal approval signed authorization certificate has been uploaded/confirmed.</label>
+        </div>
+        <small id="principal-perm-status" style="display:block; margin-top:6px; margin-left:34px; font-size:11px; color:#94a3b8;">Status: Pending confirmation</small>
       </div>
     </div>
 
@@ -278,6 +281,6 @@
   </div>
 </div>
 
-<script src="organizer.js?v=44"></script>
+<script src="organizer.js?v=45"></script>
 </body>
 </html>
