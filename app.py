@@ -252,6 +252,8 @@ def apply_security_headers(response):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    if request.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     return response
 
 
@@ -981,10 +983,10 @@ def student_submit_exam():
         )
         if matched_q_list:
             selected_q_list = matched_q_list[:configured_q_limit]
-            allowed_q_ids = {q["id"] for q in selected_q_list}
         else:
             selected_q_list = [{"id": q.id, **q.to_dict()} for q in all_q_docs[:configured_q_limit]]
-            allowed_q_ids = {q["id"] for q in selected_q_list}
+
+        allowed_q_ids = {q["id"] for q in selected_q_list}
 
         total_max_marks = sum(_get_question_positive_marks(q) for q in selected_q_list)
         if total_max_marks <= 0:
@@ -1015,6 +1017,7 @@ def student_submit_exam():
         final_score = _clean_number(max(0.0, min(float(total_max_marks), obtained_score)), 0.0)
         total_marks_clean = _clean_number(total_max_marks, 1.0)
         percentage = round((float(final_score) / float(total_marks_clean)) * 100, 2) if float(total_marks_clean) > 0 else 0.0
+        question_count_val = len(selected_q_list) if selected_q_list else configured_q_limit
 
         subject_breakdown = _compute_subject_breakdown(selected_q_list, sanitized_answers)
 
@@ -1022,7 +1025,7 @@ def student_submit_exam():
             "examCompleted": True,
             "score": final_score,
             "totalMarks": total_marks_clean,
-            "totalQuestions": len(selected_q_list),
+            "totalQuestions": question_count_val,
             "percentage": percentage,
             "subjectBreakdown": subject_breakdown,
             "autoSubmitted": bool(auto_submitted or elapsed_exceeded),
@@ -1054,7 +1057,7 @@ def student_submit_exam():
             "score": final_score,
             "total": total_marks_clean,
             "totalMarks": total_marks_clean,
-            "totalQuestions": len(selected_q_list),
+            "totalQuestions": question_count_val,
             "percentage": percentage,
             "subjectBreakdown": subject_breakdown,
         }), 200
@@ -1137,10 +1140,10 @@ def student_get_result():
 
         total_marks_raw = s_data.get("totalMarks")
         if total_marks_raw is None or total_marks_raw == "":
-            total_marks_raw = computed_max_marks or s_data.get("totalQuestions") or computed_total_qs or 30
+            total_marks_raw = computed_max_marks or 30
         total_marks = _clean_number(total_marks_raw, 30)
 
-        total_qs_raw = s_data.get("totalQuestions") or computed_total_qs or total_marks
+        total_qs_raw = s_data.get("totalQuestions") or computed_total_qs or 30
         total_qs = int(float(total_qs_raw)) if str(total_qs_raw).replace(".", "", 1).isdigit() else (computed_total_qs or 30)
 
         final_score = _clean_number(max(0.0, float(s_data.get("score") or 0)), 0)
@@ -1285,7 +1288,7 @@ def admin_manual_score_entry():
         db.collection("students").document(student_id).update({
             "score": _clean_number(score, 0),
             "totalMarks": _clean_number(total_marks, 30),
-            "totalQuestions": int(total_marks),
+            "totalQuestions": int(total_marks) if float(total_marks).is_integer() else 30,
             "percentage": percentage,
             "examCompleted": True,
             "manualEntry": True,
