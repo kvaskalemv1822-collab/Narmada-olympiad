@@ -7,6 +7,10 @@
   <link rel="stylesheet" href="central.css?v=25">
   <style>
     @media print {
+      * {
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
       body {
         background: #ffffff !important;
         color: #000000 !important;
@@ -24,7 +28,15 @@
         display: block !important;
         background: #ffffff !important;
         color: #000000 !important;
-        padding: 18px !important;
+        padding: 14px !important;
+      }
+      .class-paper-block {
+        page-break-after: always;
+        break-after: page;
+      }
+      .class-paper-block:last-child {
+        page-break-after: auto;
+        break-after: auto;
       }
     }
     #printable-paper-sheet {
@@ -38,6 +50,74 @@
       z-index: 9999;
       padding: 20px;
       overflow-y: auto;
+    }
+    .nvmso-watermark-layer {
+      position: relative;
+      overflow: hidden;
+    }
+    .nvmso-watermark-grid {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      grid-template-rows: repeat(4, 1fr);
+      align-items: center;
+      justify-items: center;
+      pointer-events: none;
+      z-index: 0;
+      user-select: none;
+    }
+    .nvmso-watermark-word {
+      font-size: 38px;
+      font-weight: 900;
+      letter-spacing: 8px;
+      color: rgba(15, 23, 42, 0.08);
+      transform: rotate(-28deg);
+    }
+    .nvmso-paper-content {
+      position: relative;
+      z-index: 1;
+    }
+    .omr-box {
+      margin-top: 18px;
+      border: 2px solid #111827;
+      border-radius: 8px;
+      padding: 12px;
+      background: rgba(255, 255, 255, 0.94);
+      page-break-inside: avoid;
+      break-inside: avoid;
+    }
+    .omr-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+      gap: 6px 10px;
+      margin-top: 10px;
+    }
+    .omr-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border: 1px solid #cbd5e1;
+      border-radius: 4px;
+      padding: 4px 7px;
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .omr-bubbles {
+      display: flex;
+      gap: 4px;
+    }
+    .omr-bubble {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 17px;
+      height: 17px;
+      border-radius: 999px;
+      border: 1.5px solid #111827;
+      font-size: 10px;
+      font-weight: 700;
+      line-height: 1;
     }
     .control-box input[type="text"],
     .control-box input[type="search"],
@@ -57,37 +137,6 @@
       color: #fff;
       font-weight: 700;
     }
-    .q-card {
-      background: #020617;
-      border: 1px solid #1e293b;
-      border-radius: 8px;
-      padding: 12px 14px;
-      margin-bottom: 10px;
-    }
-    .q-meta {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-      font-size: 11px;
-      color: #94a3b8;
-      margin-bottom: 6px;
-    }
-    .q-badge {
-      background: #1e1b4b;
-      color: #c4b5fd;
-      padding: 2px 8px;
-      border-radius: 999px;
-      font-weight: 700;
-    }
-    .q-ans-badge {
-      background: #064e3b;
-      color: #6ee7b7;
-      padding: 2px 8px;
-      border-radius: 999px;
-      font-weight: 700;
-    }
   </style>
 </head>
 <body style="background: #0b0f19; padding: 15px; color:#fff; width:100%; overflow-x:hidden; margin:0; box-sizing:border-box;">
@@ -97,7 +146,7 @@
     <div>
       <h1 style="font-size: 22px; margin:0;">📚 Exam Question Bank &amp; Parameters Manager</h1>
       <div style="font-size: 12px; color: #94a3b8; margin-top:4px;">
-        Class 1–12 Individual Papers &amp; Subject Sets | Print Limit: <strong id="exam-q-limit-badge" style="color:#38bdf8;">30</strong> Questions
+        Class 1–12 Individual Papers, Custom Marks &amp; OMR Print | Limit: <strong id="exam-q-limit-badge" style="color:#38bdf8;">30</strong> Questions
         <span id="server-sync-status" style="margin-left:8px; color:#facc15;"></span>
       </div>
     </div>
@@ -110,7 +159,7 @@
   <div class="control-box" style="border: 1px solid #c084fc; background: rgba(15, 23, 42, 0.85); padding: 20px; border-radius: 12px; margin-bottom: 20px;">
     <h3 style="color:#c084fc; margin-top:0; margin-bottom: 15px;">✍️ Add New Exam Question Element</h3>
 
-    <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap:15px; margin-bottom: 15px;">
+    <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap:15px; margin-bottom: 15px;">
       <div>
         <label for="q-class-select" style="font-size:12px; color:#94a3b8; display:block; margin-bottom:5px;">Target Class (Individual):</label>
         <select id="q-class-select" onchange="syncSubjectOptionsForClass('q-class-select', 'q-subject-select', false)" style="width:100%;">
@@ -135,12 +184,24 @@
       </div>
 
       <div>
-        <label for="q-negative-marking" style="font-size:12px; color:#94a3b8; display:block; margin-bottom:5px;">Negative Marking (Wrong Ans):</label>
+        <label for="q-positive-marks" style="font-size:12px; color:#94a3b8; display:block; margin-bottom:5px;">Question Marks (Correct Ans):</label>
+        <select id="q-positive-marks" style="width:100%; border-color:#4ade80;">
+          <option value="1" selected>+1 Mark (Standard)</option>
+          <option value="2">+2 Marks</option>
+          <option value="3">+3 Marks</option>
+          <option value="4">+4 Marks (NEET Style)</option>
+          <option value="5">+5 Marks</option>
+        </select>
+      </div>
+
+      <div>
+        <label for="q-negative-marking" style="font-size:12px; color:#94a3b8; display:block; margin-bottom:5px;">Negative Marking (Optional):</label>
         <select id="q-negative-marking" style="width:100%; border-color:#f87171;">
           <option value="0" selected>0 Mark (No Negative)</option>
           <option value="0.25">-0.25 Marks (1/4th)</option>
           <option value="0.5">-0.50 Marks (Half)</option>
-          <option value="1">-1.00 Mark (Full)</option>
+          <option value="1">-1.00 Mark (NEET / Full)</option>
+          <option value="2">-2.00 Marks</option>
         </select>
       </div>
     </div>
@@ -208,7 +269,7 @@
         <select id="filter-q-subject" onchange="renderFilteredQuestionsPreview()" style="background:#020617; color:#fff; border:1px solid #475569; padding:6px 10px; border-radius:6px; font-size:12px;"></select>
 
         <button type="button" id="print-paper-btn" onclick="printExamQuestionPaper()" style="background:#10b981; color:#020617; border:none; padding:7px 12px; border-radius:6px; font-size:12px; font-weight:800; cursor:pointer;">
-          🖨️ Print Paper (<span id="print-q-limit-label">30</span> Qs)
+          🖨️ Print Paper + OMR (<span id="print-q-limit-label">30</span> Qs)
         </button>
       </div>
     </div>
@@ -223,9 +284,9 @@
 
 <!-- PRINT PREVIEW OVERLAY -->
 <div id="print-preview-overlay">
-  <div style="max-width: 860px; margin: 0 auto; background: #ffffff; color: #000000; border-radius: 10px; padding: 20px; box-shadow: 0 20px 50px rgba(0,0,0,0.6);">
+  <div style="max-width: 900px; margin: 0 auto; background: #ffffff; color: #000000; border-radius: 10px; padding: 20px; box-shadow: 0 20px 50px rgba(0,0,0,0.6);">
     <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; border-bottom:1px solid #cbd5e1; padding-bottom:12px; margin-bottom:16px;">
-      <strong style="font-size:15px;">📄 Printable Question Paper Preview</strong>
+      <strong style="font-size:15px;">📄 Printable Class-Wise Question Paper &amp; OMR Preview (Watermark: NVMSO)</strong>
       <div style="display:flex; gap:8px;">
         <button type="button" onclick="window.print()" style="background:#0f172a; color:#ffffff; border:none; padding:8px 14px; border-radius:6px; font-size:12px; font-weight:700; cursor:pointer;">🖨️ Print / Save PDF</button>
         <button type="button" onclick="closePrintPreviewOverlay()" style="background:#dc2626; color:#ffffff; border:none; padding:8px 14px; border-radius:6px; font-size:12px; font-weight:700; cursor:pointer;">✕ Close</button>
@@ -311,6 +372,6 @@
     syncSubjectOptionsForClass("filter-q-class", "filter-q-subject", true);
   });
 </script>
-<script src="question.js?v=17"></script>
+<script src="question.js?v=18"></script>
 </body>
 </html>
