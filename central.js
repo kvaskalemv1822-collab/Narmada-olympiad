@@ -54,6 +54,17 @@ function buildSafeUpiHref(upiId, payeeName, amount) {
   return `upi://pay?pa=${encodeURIComponent(cleanUpi)}&pn=${encodeURIComponent(safeName)}&am=${encodeURIComponent(String(amt))}&cu=INR`;
 }
 
+function isPrincipalApproved(org) {
+  const code = String(org?.code || org?.orgCode || "").trim().toUpperCase();
+  if (typeof org?.principalApproved === "boolean") {
+    return org.principalApproved;
+  }
+  const localVal = code ? localStorage.getItem(`nvmso_org_perm_${code}`) : null;
+  if (localVal === "true") return true;
+  if (localVal === "false") return false;
+  return false;
+}
+
 function getLocalRefSettledMap() {
   try {
     const raw = localStorage.getItem(REF_SETTLED_STORAGE_KEY);
@@ -198,7 +209,7 @@ function computeOrganizerMetrics(org, onlineFeeConfig, offlineFeeConfig) {
       String(s.paymentMode || "").toLowerCase() === "cash"
   ).length;
 
-  const examMode = String(org.examMode || "online").toLowerCase();
+  const examMode = String(org.examMode || "").trim().toLowerCase();
   const perStudentFee = examMode === "offline" ? offlineFeeConfig : onlineFeeConfig;
 
   const rawOnlineGross = onlineRegs * onlineFeeConfig;
@@ -619,6 +630,19 @@ function renderMergedOrganizersTable() {
     const code = m.code;
     const examDateStr = getOrganizerExamDate(org);
     const hasUnreadMsg = unreadOrgCodes.has(code);
+    const principalOk = isPrincipalApproved(org);
+
+    const codeClass = principalOk ? "org-code-approved" : "org-code-unapproved";
+    const principalBadge = principalOk
+      ? `<span style="font-size:9px; color:#4ade80; font-weight:700;">✔ Principal Approved</span>`
+      : `<span style="font-size:9px; color:#fb7185; font-weight:800;">⚠ Principal Approval Pending</span>`;
+
+    const modeDisplay =
+      m.examMode === "offline"
+        ? `<span style="background:#1e293b; padding:1px 6px; border-radius:4px; font-size:10px; font-weight:bold; color:#fbbf24;">OFFLINE</span>`
+        : m.examMode === "online"
+        ? `<span style="background:#1e293b; padding:1px 6px; border-radius:4px; font-size:10px; font-weight:bold; color:#38bdf8;">ONLINE</span>`
+        : `<span style="background:#1e293b; padding:1px 6px; border-radius:4px; font-size:10px; font-weight:bold; color:#94a3b8;">MODE NOT SET</span>`;
 
     const sett = pendingSettlementsCache.find(
       s => String(s.orgCode || "").trim().toUpperCase() === code
@@ -692,11 +716,12 @@ function renderMergedOrganizersTable() {
     `;
 
     tbody.innerHTML += `
-      <tr style="border-bottom:1px solid #1e293b;">
+      <tr style="border-bottom:1px solid #1e293b; ${!principalOk ? "background:rgba(244,63,94,0.04);" : ""}">
         <td style="padding:10px;">
-          <code style="color:#38bdf8; font-weight:bold; font-size:13px;">${escapeHtml(code)}</code><br>
+          <code class="${codeClass}" style="font-size:13px;">${escapeHtml(code)}</code><br>
+          ${principalBadge}<br>
           <span style="font-size:12px; color:#cbd5e1; font-weight:600;">${escapeHtml(org.schoolName || "School")}</span><br>
-          <span style="background:#1e293b; padding:1px 6px; border-radius:4px; font-size:10px; font-weight:bold; color:${m.examMode === "offline" ? "#fbbf24" : "#38bdf8"}">${escapeHtml(m.examMode.toUpperCase())}</span>
+          ${modeDisplay}
         </td>
         <td style="padding:10px;">
           <strong style="color:${examDateStr !== "Not Set" ? "#38bdf8" : "#94a3b8"}; font-size:12px;">${escapeHtml(examDateStr)}</strong>
