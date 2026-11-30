@@ -23,7 +23,7 @@ function escapeJsSingle(str) {
     .replace(/\\/g, "\\\\")
     .replace(/'/g, "\\'")
     .replace(/"/g, "&quot;")
-    .replace(/\n/g, " ");
+    .replace(/\r?\n/g, " ");
 }
 
 function isSafeMediaUrl(url) {
@@ -1398,7 +1398,7 @@ window.approveStudentCashEntry = function (studentId) {
   if (!studentId || !orgToken) return;
   const orgCodeKey = getOrgCodeUpper();
 
-  fetch(`${SERVER_URL}/api/organizer/approve_student`, {
+  fetch(`${SERVER_URL}/api/organizer/approve_cash`, {
     method: "POST",
     headers: getOrgHeaders(true),
     body: JSON.stringify({ orgCode: orgCodeKey, studentId })
@@ -1451,8 +1451,11 @@ window.openOrganizerChatFromHeader = function () {
 };
 
 function isOutgoingOrganizerMessage(msg) {
+  if (typeof msg?.isAdmin === "boolean") {
+    return !msg.isAdmin;
+  }
   const senderRole = String(msg?.senderRole || msg?.from || msg?.role || "").trim().toLowerCase();
-  const senderLabel = String(msg?.sender || "").trim().toLowerCase();
+  const senderLabel = String(msg?.sender || msg?.senderName || "").trim().toLowerCase();
   const orgCode = getOrgCodeUpper().toLowerCase();
 
   if (["admin", "nvms", "nvmso", "central", "support", "system"].some(k => senderRole.includes(k))) {
@@ -1486,8 +1489,8 @@ function renderChatThread(msgs) {
     .map((m, idx) => {
       const sentByOrg = isOutgoingOrganizerMessage(m);
       const senderName = sentByOrg
-        ? escapeHtml(m.sender || "You (Coordinator)")
-        : escapeHtml(m.sender || "NVMSO Support");
+        ? escapeHtml(m.sender || m.senderName || "You (Coordinator)")
+        : escapeHtml(m.sender || m.senderName || "NVMSO Support");
       const text = escapeHtml(m.message || m.text || m.query || "");
       const timeStr = m.timestamp || m.time || m.createdAt || "";
       const timeHtml = timeStr ? `<span class="msg-meta">${escapeHtml(String(timeStr))}</span>` : "";
@@ -1525,31 +1528,42 @@ async function fetchOrganizerChatMessages(silentBackground = false) {
   if (!box || !currentOrg || !orgToken) return;
   const orgCodeKey = getOrgCodeUpper();
 
-  try {
-    const res = await fetch(`${SERVER_URL}/api/organizer/chat/messages`, {
-      method: "POST",
-      headers: getOrgHeaders(true),
-      body: JSON.stringify({ orgCode: orgCodeKey })
-    });
-    if (res.status === 401) {
-      handleUnauthorizedSession();
-      return;
+  const endpoints = [
+    `${SERVER_URL}/api/organizer/query_messages`,
+    `${SERVER_URL}/api/organizer/chat/messages`
+  ];
+
+  for (const url of endpoints) {
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: getOrgHeaders(true),
+        body: JSON.stringify({ orgCode: orgCodeKey })
+      });
+      if (res.status === 401) {
+        handleUnauthorizedSession();
+        return;
+      }
+      if (res.status === 404 || res.status === 405) {
+        continue;
+      }
+      const data = await res.json().catch(() => null);
+      if (data && data.status === "success") {
+        const msgs = Array.isArray(data.messages)
+          ? data.messages
+          : Array.isArray(data.chats)
+          ? data.chats
+          : [];
+        renderChatThread(msgs);
+        return;
+      }
+    } catch {
+      // Try next fallback route if available
     }
-    const data = await res.json();
-    if (data && data.status === "success") {
-      const msgs = Array.isArray(data.messages)
-        ? data.messages
-        : Array.isArray(data.chats)
-        ? data.chats
-        : [];
-      renderChatThread(msgs);
-    } else if (!silentBackground) {
-      box.innerHTML = `<p style="color:#94a3b8; font-size:12px; text-align:center;">No messages available right now.</p>`;
-    }
-  } catch {
-    if (!silentBackground && box) {
-      box.innerHTML = `<p style="color:#f87171; font-size:12px; text-align:center;">Unable to load chat history right now.</p>`;
-    }
+  }
+
+  if (!silentBackground && box) {
+    box.innerHTML = `<p style="color:#f87171; font-size:12px; text-align:center;">Unable to load chat history right now.</p>`;
   }
 }
 
@@ -1558,6 +1572,7 @@ async function postChatWithFallback(orgCodeKey, message, photoData) {
     orgCode: orgCodeKey,
     code: orgCodeKey,
     schoolName: currentOrg?.schoolName || "",
+    senderName: currentOrg?.schoolName || `Coordinator (${orgCodeKey})`,
     sender: currentOrg?.schoolName || orgCodeKey,
     senderRole: "organizer",
     message,
@@ -1567,6 +1582,7 @@ async function postChatWithFallback(orgCodeKey, message, photoData) {
   };
 
   const endpoints = [
+    `${SERVER_URL}/api/organizer/send_query`,
     `${SERVER_URL}/api/organizer/chat/send`,
     `${SERVER_URL}/api/organizer/support/send`,
     `${SERVER_URL}/api/support/message`
@@ -1669,7 +1685,7 @@ window.sendOrganizerQuery = async function () {
     await fetchOrganizerChatMessages(false);
   } else {
     if (feedbackEl) {
-      feedbackEl.textContent = `❌ ${result?.message || "Network error while sending message."}`;
+      feedbackEl.textContent = `❌ ${result?.message || "Could not send message."}`;
       feedbackEl.style.color = "#f87171";
     }
   }
