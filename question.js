@@ -331,12 +331,53 @@ window.closePrintPreviewOverlay = function () {
   if (overlay) overlay.style.display = "none";
 };
 
-function buildWatermarkMarkup() {
-  const tiles = Array.from({ length: 12 }, () => `<div class="nvmso-watermark-word">NVMSO</div>`).join("");
-  return `<div class="nvmso-watermark-grid">${tiles}</div>`;
+function buildSingleWatermarkMarkup() {
+  return `<div class="nvmso-single-watermark">NVMSO</div>`;
 }
 
-function buildOmrSheetMarkup(questionCount, classTitle, subjectTitle) {
+function deterministicSeedFromString(str) {
+  let hash = 2166136261;
+  const s = String(str || "");
+  for (let i = 0; i < s.length; i++) {
+    hash ^= s.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+function seededShuffle(items, seedStr) {
+  const arr = [...items];
+  let state = deterministicSeedFromString(seedStr) || 123456789;
+  for (let i = arr.length - 1; i > 0; i--) {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    const j = state % (i + 1);
+    const tmp = arr[i];
+    arr[i] = arr[j];
+    arr[j] = tmp;
+  }
+  return arr;
+}
+
+function buildSubjectWiseShuffledPaper(questionsForClass, classKey, setCode, limit) {
+  const groupedBySubject = new Map();
+  questionsForClass.forEach(q => {
+    const sub = String(q.subject || "General").trim() || "General";
+    if (!groupedBySubject.has(sub)) groupedBySubject.set(sub, []);
+    groupedBySubject.get(sub).push(q);
+  });
+
+  const combined = [];
+  Array.from(groupedBySubject.entries()).forEach(([subName, subQuestions]) => {
+    const shuffledSubQs = seededShuffle(subQuestions, `${classKey}|${subName}|${setCode}`);
+    shuffledSubQs.forEach(q => {
+      combined.push({ ...q, _subjectGroup: subName });
+    });
+  });
+
+  return combined.slice(0, limit);
+}
+
+function buildSeparateOmrPage(questionCount, classTitle, setLabel, coordinatorCode) {
   const rows = Array.from({ length: questionCount }, (_, i) => `
     <div class="omr-row">
       <span>Q${i + 1}</span>
@@ -349,27 +390,53 @@ function buildOmrSheetMarkup(questionCount, classTitle, subjectTitle) {
     </div>
   `).join("");
 
+  const coordLine = coordinatorCode
+    ? `Coordinator Code: <strong>${escapeHtml(coordinatorCode)}</strong>`
+    : `Coordinator Code: _________________`;
+
   return `
-    <div class="omr-box">
-      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; border-bottom:1px solid #94a3b8; padding-bottom:6px;">
-        <strong style="font-size:13px;">OMR RESPONSE SHEET — ${escapeHtml(classTitle)} (${escapeHtml(subjectTitle)})</strong>
-        <span style="font-size:11px;">Darken only one circle (A / B / C / D) with blue/black ball pen</span>
+    <div class="nvmso-sheet-page print-page-break">
+      ${buildSingleWatermarkMarkup()}
+      <div class="nvmso-page-content">
+        <div style="border-bottom: 2px solid #000; padding-bottom: 8px; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px;">
+          <div>
+            <h2 style="margin: 0; font-size: 17px;">OMR SHEET — Narmada Valley Maths &amp; Science Olympiad (NVMSO)</h2>
+            <div style="font-size: 12px; margin-top: 2px;">
+              <strong>${escapeHtml(classTitle)}</strong> | <strong>${escapeHtml(setLabel)}</strong> | ${coordLine}
+            </div>
+          </div>
+          <div style="font-size: 12px; text-align: right;">
+            Student Name: ___________________<br>
+            Roll No: _________________________
+          </div>
+        </div>
+        <div class="omr-box">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; border-bottom:1px solid #94a3b8; padding-bottom:6px;">
+            <strong style="font-size:12.5px;">OMR RESPONSE GRID (${questionCount} Questions)</strong>
+            <span style="font-size:11px;">Darken only one circle (A / B / C / D) with blue/black ball pen</span>
+          </div>
+          <div class="omr-grid">${rows}</div>
+        </div>
       </div>
-      <div class="omr-grid">${rows}</div>
     </div>
   `;
 }
 
-function buildSingleClassPaperBlock(classKey, subjectFilterVal, questionsForClass, limit) {
-  const paperQuestions = questionsForClass.slice(0, limit);
+function buildSingleSetPaperAndOmrPages(classKey, subjectFilterVal, questionsForClass, setCode, limit, coordinatorCode) {
+  const paperQuestions = buildSubjectWiseShuffledPaper(questionsForClass, classKey, setCode, limit);
   const totalMarks = paperQuestions.reduce((sum, q) => sum + getQuestionMarks(q), 0);
   const classTitle = classKey ? `Class ${classKey}` : "General Class";
-  const subjectTitle = subjectFilterVal === "ALL" ? "All Subjects" : subjectFilterVal;
+  const subjectTitle = subjectFilterVal === "ALL" ? "All Subjects (Continuous)" : subjectFilterVal;
+  const setLabel = `Set ${setCode} (Students ${setCode === "A" ? "1, 4, 7..." : setCode === "B" ? "2, 5, 8..." : "3, 6, 9..."})`;
+  const coordLine = coordinatorCode
+    ? `Coordinator Code: <strong>${escapeHtml(coordinatorCode)}</strong>`
+    : `Coordinator Code: _________________`;
 
+  let runningSubject = "";
   const questionsHtml = paperQuestions
     .map((q, index) => {
       const qBody = q.questionText || q.question || "";
-      const qSub = q.subject || "General";
+      const qSub = q._subjectGroup || q.subject || "General";
       const qMarks = getQuestionMarks(q);
       const qNeg = q.negativeMarking || 0;
       const optA = q.optionA ?? q.options?.A ?? "";
@@ -377,11 +444,18 @@ function buildSingleClassPaperBlock(classKey, subjectFilterVal, questionsForClas
       const optC = q.optionC ?? q.options?.C ?? "";
       const optD = q.optionD ?? q.options?.D ?? "";
 
+      let subjectBanner = "";
+      if (qSub !== runningSubject) {
+        runningSubject = qSub;
+        subjectBanner = `<div class="subject-section-heading">Subject: ${escapeHtml(qSub)}</div>`;
+      }
+
       return `
-      <div style="margin-bottom: 13px; page-break-inside: avoid; break-inside: avoid;">
+      ${subjectBanner}
+      <div style="margin-bottom: 12px; page-break-inside: avoid; break-inside: avoid;">
         <div style="font-weight: 700; margin-bottom: 4px; font-size: 13px;">
           Q${index + 1}. ${escapeHtml(qBody)}
-          <span style="font-size: 11px; font-weight: 600; color: #334155;">[${escapeHtml(qSub)} | +${escapeHtml(qMarks)}M${qNeg > 0 ? `, -${escapeHtml(qNeg)}M` : ""}]</span>
+          <span style="font-size: 11px; font-weight: 600; color: #334155;">[+${escapeHtml(qMarks)}M${qNeg > 0 ? `, -${escapeHtml(qNeg)}M` : ""}]</span>
         </div>
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 4px 16px; padding-left: 14px; font-size: 12.5px;">
           <div>(A) ${escapeHtml(optA)}</div>
@@ -394,15 +468,16 @@ function buildSingleClassPaperBlock(classKey, subjectFilterVal, questionsForClas
     })
     .join("");
 
-  return `
-    <div class="class-paper-block nvmso-watermark-layer" style="border: 1px solid #cbd5e1; padding: 14px; border-radius: 6px; margin-bottom: 18px;">
-      ${buildWatermarkMarkup()}
-      <div class="nvmso-paper-content">
-        <div style="border-bottom: 2px solid #000; padding-bottom: 8px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px;">
+  const questionPaperPage = `
+    <div class="nvmso-sheet-page print-page-break">
+      ${buildSingleWatermarkMarkup()}
+      <div class="nvmso-page-content">
+        <div style="border-bottom: 2px solid #000; padding-bottom: 8px; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px;">
           <div>
-            <h2 style="margin: 0; font-size: 17px;">Narmada Valley Maths &amp; Science Olympiad (NVMSO)</h2>
+            <h2 style="margin: 0; font-size: 17px;">QUESTION PAPER — Narmada Valley Maths &amp; Science Olympiad (NVMSO)</h2>
             <div style="font-size: 12px; margin-top: 2px;">
-              <strong>${escapeHtml(classTitle)}</strong> | Subject: <strong>${escapeHtml(subjectTitle)}</strong> | Questions: <strong>${paperQuestions.length}</strong> | Max Marks: <strong>${escapeHtml(totalMarks)}</strong>
+              <strong>${escapeHtml(classTitle)}</strong> | <strong>${escapeHtml(setLabel)}</strong> | ${coordLine}<br>
+              Flow: <strong>${escapeHtml(subjectTitle)}</strong> | Questions: <strong>${paperQuestions.length}</strong> | Max Marks: <strong>${escapeHtml(totalMarks)}</strong>
             </div>
           </div>
           <div style="font-size: 12px; text-align: right;">
@@ -411,15 +486,27 @@ function buildSingleClassPaperBlock(classKey, subjectFilterVal, questionsForClas
           </div>
         </div>
         ${questionsHtml}
-        ${buildOmrSheetMarkup(paperQuestions.length, classTitle, subjectTitle)}
       </div>
     </div>
   `;
+
+  const separateOmrPage = buildSeparateOmrPage(paperQuestions.length, classTitle, setLabel, coordinatorCode);
+  return questionPaperPage + separateOmrPage;
+}
+
+function buildClassCyclicSets(classKey, subjectFilterVal, questionsForClass, limit, coordinatorCode) {
+  const setCodes = ["A", "B", "C"];
+  return setCodes
+    .map(code => buildSingleSetPaperAndOmrPages(classKey, subjectFilterVal, questionsForClass, code, limit, coordinatorCode))
+    .join("");
 }
 
 window.printExamQuestionPaper = function () {
   const classFilterVal = String(document.getElementById("filter-q-class")?.value || "ALL").trim();
   const subjectFilterVal = String(document.getElementById("filter-q-subject")?.value || "ALL").trim();
+  const coordinatorCode = String(document.getElementById("print-coordinator-code")?.value || "")
+    .trim()
+    .toUpperCase();
   const filtered = getFilteredQuestionsList();
   const limit = Math.max(1, parseInt(configuredExamQuestionCount, 10) || 30);
 
@@ -446,10 +533,10 @@ window.printExamQuestionPaper = function () {
     });
 
     paperMarkup = sortedClassKeys
-      .map(ck => buildSingleClassPaperBlock(ck, subjectFilterVal, groupedByClass.get(ck) || [], limit))
+      .map(ck => buildClassCyclicSets(ck, subjectFilterVal, groupedByClass.get(ck) || [], limit, coordinatorCode))
       .join("");
   } else {
-    paperMarkup = buildSingleClassPaperBlock(classFilterVal, subjectFilterVal, filtered, limit);
+    paperMarkup = buildClassCyclicSets(classFilterVal, subjectFilterVal, filtered, limit, coordinatorCode);
   }
 
   const sheetEl = document.getElementById("printable-paper-sheet");
