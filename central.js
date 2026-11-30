@@ -2,6 +2,7 @@ const SERVER_URL = "https://nvmso-backend.onrender.com";
 const ADMIN_TOKEN_KEY = "nvmso_admin_token";
 const REF_SETTLED_STORAGE_KEY = "nvmso_settled_ref_base_map";
 const SEEN_CHAT_STORAGE_KEY = "nvmso_admin_seen_chat_map";
+const ANSWER_KEY_STORAGE_KEY = "nvmso_central_answer_keys_v1";
 
 let adminToken = sessionStorage.getItem(ADMIN_TOKEN_KEY) || "";
 let allStudentsCache = [];
@@ -108,6 +109,349 @@ function buildSafeUpiHref(upiId, payeeName, amount) {
   const safeName = String(payeeName || "Organizer").replace(/[^\w\s.-]/g, "").trim() || "Organizer";
   return `upi://pay?pa=${encodeURIComponent(cleanUpi)}&pn=${encodeURIComponent(safeName)}&am=${encodeURIComponent(String(amt))}&cu=INR`;
 }
+
+function loadAnswerKeyStore() {
+  try {
+    const raw = localStorage.getItem(ANSWER_KEY_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function saveAnswerKeyStore(storeObj) {
+  try {
+    localStorage.setItem(ANSWER_KEY_STORAGE_KEY, JSON.stringify(storeObj));
+  } catch (_) {}
+}
+
+function normalizeAnswerKeyList(rawKey) {
+  if (Array.isArray(rawKey)) {
+    return rawKey.map((val, idx) => {
+      if (val && typeof val === "object") {
+        return {
+          qNo: Number(val.qNo || val.questionNumber || idx + 1),
+          ans: String(val.correctOption || val.correctAnswer || val.answer || val.ans || "")
+            .trim()
+            .toUpperCase()
+        };
+      }
+      return {
+        qNo: idx + 1,
+        ans: String(val ?? "").trim().toUpperCase()
+      };
+    });
+  }
+
+  if (typeof rawKey === "string" && rawKey.trim()) {
+    return rawKey
+      .split(/[\s,;|]+/)
+      .map(s => s.trim().toUpperCase())
+      .filter(Boolean)
+      .map((ans, idx) => ({ qNo: idx + 1, ans }));
+  }
+
+  return [];
+}
+
+function getAnswerKeyForStudent(student) {
+  const cls = String(student?.studentClass || student?.class || "").trim();
+  const subRaw = String(student?.subject || student?.examSubject || student?.stream || "").trim();
+  const subKey = subRaw.toLowerCase().startsWith("m")
+    ? "Maths"
+    : subRaw.toLowerCase().startsWith("s")
+    ? "Science"
+    : subRaw || "General";
+
+  if (Array.isArray(student?.answerKey) && student.answerKey.length) {
+    return normalizeAnswerKeyList(student.answerKey);
+  }
+
+  const store = loadAnswerKeyStore();
+  const scopedKey =
+    store?.[`${cls}_${subKey}`] ||
+    store?.[`${cls}_${subRaw}`] ||
+    store?.[subKey] ||
+    store?.[subRaw] ||
+    window.nvmsoAnswerKeys?.[cls]?.[subKey] ||
+    window.nvmsoAnswerKeys?.[subKey];
+
+  return normalizeAnswerKeyList(scopedKey);
+}
+
+window.saveOfficialAnswerKey = function (studentClass, subject, keyStringOrArray) {
+  const cls = String(studentClass || "").trim();
+  const subRaw = String(subject || "").trim();
+  if (!cls || !subRaw) {
+    alert("⚠️ Class and Subject are required to save Answer Key.");
+    return;
+  }
+  const subKey = subRaw.toLowerCase().startsWith("m")
+    ? "Maths"
+    : subRaw.toLowerCase().startsWith("s")
+    ? "Science"
+    : subRaw;
+
+  const parsedList = normalizeAnswerKeyList(keyStringOrArray);
+  if (!parsedList.length) {
+    alert("⚠️ Please enter valid answer options (e.g. A, B, C, D).");
+    return;
+  }
+
+  const store = loadAnswerKeyStore();
+  store[`${cls}_${subKey}`] = parsedList;
+  saveAnswerKeyStore(store);
+  alert(`✅ Answer Key saved for Class ${cls} (${subKey}) - ${parsedList.length} questions.`);
+};
+
+function normalizeQuestionPaperForStudent(student) {
+  const cls = String(student?.studentClass || student?.class || "").trim();
+  const subRaw = String(student?.subject || student?.examSubject || student?.stream || "").trim();
+  const subKey = subRaw.toLowerCase().startsWith("m")
+    ? "Maths"
+    : subRaw.toLowerCase().startsWith("s")
+    ? "Science"
+    : subRaw || "General";
+
+  const rawPaper =
+    (Array.isArray(student?.questions) && student.questions.length ? student.questions : null) ||
+    (Array.isArray(student?.questionPaper) && student.questionPaper.length ? student.questionPaper : null) ||
+    (Array.isArray(window.nvmsoQuestionPapers?.[`${cls}_${subKey}`])
+      ? window.nvmsoQuestionPapers[`${cls}_${subKey}`]
+      : null) ||
+    (Array.isArray(window.nvmsoQuestionPapers?.[subKey])
+      ? window.nvmsoQuestionPapers[subKey]
+      : null) ||
+    (Array.isArray(window.nvmsoQuestions) ? window.nvmsoQuestions : null) ||
+    [];
+
+  const keyEntries = getAnswerKeyForStudent(student);
+
+  return rawPaper.map((q, idx) => {
+    const qNo = Number(q?.qNo || q?.questionNumber || q?.number || idx + 1);
+    const questionText = String(
+      q?.question || q?.questionText || q?.text || q?.title || `Question ${qNo}`
+    ).trim();
+
+    const optionsMap = {};
+    if (Array.isArray(q?.options)) {
+      const letters = ["A", "B", "C", "D", "E"];
+      q.options.forEach((opt, oIdx) => {
+        if (opt && typeof opt === "object") {
+          const keyLetter = String(opt.key || opt.label || opt.option || letters[oIdx] || oIdx + 1)
+            .trim()
+            .toUpperCase();
+          optionsMap[keyLetter] = String(opt.text || opt.value || opt.label || "").trim();
+        } else {
+          optionsMap[letters[oIdx] || String(oIdx + 1)] = String(opt ?? "").trim();
+        }
+      });
+    } else if (q?.options && typeof q.options === "object") {
+      Object.entries(q.options).forEach(([k, v]) => {
+        optionsMap[String(k).trim().toUpperCase()] = String(v ?? "").trim();
+      });
+    } else {
+      ["A", "B", "C", "D"].forEach(k => {
+        const val = q?.[k] ?? q?.[`option${k}`] ?? q?.[`opt${k}`];
+        if (val !== undefined && val !== null && String(val).trim() !== "") {
+          optionsMap[k] = String(val).trim();
+        }
+      });
+    }
+
+    const correctOption = String(
+      q?.correctOption ||
+      q?.correctAnswer ||
+      q?.answer ||
+      q?.ans ||
+      keyEntries.find(k => Number(k.qNo) === qNo)?.ans ||
+      keyEntries[idx]?.ans ||
+      ""
+    )
+      .trim()
+      .toUpperCase();
+
+    return {
+      qNo,
+      questionText,
+      optionsMap,
+      correctOption
+    };
+  });
+}
+
+function getStudentChosenOption(student, qNo, index) {
+  const rawChoice =
+    (Array.isArray(student?.responses) && student.responses[index] !== undefined
+      ? student.responses[index]
+      : null) ??
+    (Array.isArray(student?.selectedOptions) && student.selectedOptions[index] !== undefined
+      ? student.selectedOptions[index]
+      : null) ??
+    (student?.answers && typeof student.answers === "object"
+      ? student.answers[qNo] ?? student.answers[String(qNo)] ?? student.answers[index]
+      : null) ??
+    "";
+
+  return String(rawChoice ?? "").trim().toUpperCase();
+}
+
+window.printStudentAnswerKey = function (studentId) {
+  const targetKey = String(studentId || "").trim();
+  const student = allStudentsCache.find(s => {
+    const candidates = [s.studentId, s.id, s.rollNumber, s.rollNo]
+      .filter(v => v !== undefined && v !== null)
+      .map(v => String(v).trim());
+    return candidates.includes(targetKey);
+  });
+
+  if (!student) {
+    alert("⚠️ Student record not found for Answer Key.");
+    return;
+  }
+
+  const studentName = String(student.studentName || student.name || "Student").trim();
+  const rollNo = String(student.rollNumber || student.rollNo || "--").trim();
+  const studentClass = String(student.studentClass || student.class || "--").trim();
+  const subject = String(student.subject || student.examSubject || student.stream || "General").trim();
+  const orgCode = String(student.orgCode || student.code || student.organizerCode || "--")
+    .trim()
+    .toUpperCase();
+  const paperQuestions = normalizeQuestionPaperForStudent(student);
+  const keyEntries = getAnswerKeyForStudent(student);
+  const totalQ = getConfiguredTotalQuestions(student) || Math.max(paperQuestions.length, keyEntries.length, 30);
+
+  const scoreDisplay =
+    student.score !== undefined && student.score !== null && String(student.score).trim() !== ""
+      ? `${student.score} / ${totalQ}`
+      : `Pending / ${totalQ}`;
+
+  const questionBlocksHtml = [];
+  const count = Math.max(totalQ, paperQuestions.length, keyEntries.length);
+
+  for (let i = 0; i < count; i++) {
+    const pq = paperQuestions[i];
+    const qNo = Number(pq?.qNo || keyEntries[i]?.qNo || i + 1);
+    const qText = pq?.questionText || `Question ${qNo}`;
+    const correctOpt = String(pq?.correctOption || keyEntries[i]?.ans || "")
+      .trim()
+      .toUpperCase();
+    const studentOpt = getStudentChosenOption(student, qNo, i);
+
+    const optKeys = Object.keys(pq?.optionsMap || {});
+    const allOptionKeys = Array.from(
+      new Set([...optKeys, ...(correctOpt ? [correctOpt] : []), ...(studentOpt ? [studentOpt] : [])])
+    );
+
+    let optionsHtml = "";
+    if (allOptionKeys.length > 0) {
+      optionsHtml = allOptionKeys
+        .map(optKey => {
+          const optText = pq?.optionsMap?.[optKey] || "";
+          const isCorrectOpt = correctOpt && optKey === correctOpt;
+          const isStudentOpt = studentOpt && optKey === studentOpt;
+
+          let boxStyle = "background:#ffffff; border:1px solid #cbd5e1; color:#0f172a;";
+          let tagBadge = "";
+
+          if (isCorrectOpt && isStudentOpt) {
+            boxStyle = "background:#dcfce7; border:2px solid #15803d; color:#14532d; font-weight:700;";
+            tagBadge = `<span style="margin-left:8px; padding:2px 7px; border-radius:4px; background:#15803d; color:#ffffff; font-size:11px;">✔ Correct · Student Clicked</span>`;
+          } else if (isCorrectOpt) {
+            boxStyle = "background:#dcfce7; border:2px solid #16a34a; color:#14532d; font-weight:700;";
+            tagBadge = `<span style="margin-left:8px; padding:2px 7px; border-radius:4px; background:#16a34a; color:#ffffff; font-size:11px;">✔ Correct Answer</span>`;
+          } else if (isStudentOpt) {
+            boxStyle = "background:#fee2e2; border:2px solid #dc2626; color:#7f1d1d; font-weight:700;";
+            tagBadge = `<span style="margin-left:8px; padding:2px 7px; border-radius:4px; background:#dc2626; color:#ffffff; font-size:11px;">✘ Student Clicked (Wrong)</span>`;
+          }
+
+          return `
+            <div style="padding:7px 10px; border-radius:6px; margin-bottom:6px; font-size:12px; ${boxStyle}">
+              <strong>(${escapeHtml(optKey)})</strong> ${optText ? escapeHtml(optText) : "<em>Option</em>"}${tagBadge}
+            </div>
+          `;
+        })
+        .join("");
+    } else {
+      const studentStatus = studentOpt
+        ? `<span style="color:${studentOpt === correctOpt ? "#15803d" : "#dc2626"}; font-weight:700;">Student Clicked: ${escapeHtml(studentOpt)}</span>`
+        : `<span style="color:#64748b;">Student Clicked: Not Attempted</span>`;
+      const correctStatus = correctOpt
+        ? `<span style="color:#15803d; font-weight:700;">Correct Answer: ${escapeHtml(correctOpt)}</span>`
+        : `<span style="color:#475569;">Correct Answer: Official Key</span>`;
+      optionsHtml = `<div style="font-size:12px; display:flex; gap:18px; flex-wrap:wrap;">${correctStatus}<span>|</span>${studentStatus}</div>`;
+    }
+
+    const summaryStatus = !studentOpt
+      ? `<span style="color:#64748b; font-weight:700;">Not Attempted</span>`
+      : studentOpt === correctOpt
+      ? `<span style="color:#15803d; font-weight:700;">Clicked: ${escapeHtml(studentOpt)} (Correct)</span>`
+      : `<span style="color:#dc2626; font-weight:700;">Clicked: ${escapeHtml(studentOpt)} (Wrong · Right: ${escapeHtml(correctOpt || "--")})</span>`;
+
+    questionBlocksHtml.push(`
+      <div style="border:1px solid #cbd5e1; border-radius:8px; padding:12px 14px; margin-bottom:12px; background:#f8fafc; page-break-inside:avoid;">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; margin-bottom:8px;">
+          <div style="font-size:13px; font-weight:700; color:#0f172a;">Q${qNo}. ${escapeHtml(qText)}</div>
+          <div style="font-size:11px; white-space:nowrap;">${summaryStatus}</div>
+        </div>
+        <div>${optionsHtml}</div>
+      </div>
+    `);
+  }
+
+  const printWin = window.open("", "_blank", "width=880,height=940");
+  if (!printWin) {
+    alert("⚠️ Pop-up blocked! Please allow pop-ups to print Answer Key.");
+    return;
+  }
+
+  printWin.document.write(`
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <meta charset="UTF-8">
+      <title>NVMSO Question Paper &amp; Answer Key - ${escapeHtml(rollNo)}</title>
+      <style>
+        body { font-family: Arial, sans-serif; color: #0f172a; padding: 22px; background: #ffffff; }
+        .top { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 12px; margin-bottom: 14px; }
+        .meta { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 20px; background: #f1f5f9; border: 1px solid #cbd5e1; padding: 10px 12px; border-radius: 6px; margin-bottom: 14px; font-size: 12px; }
+        .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 11px; margin-bottom: 14px; }
+        .legend span { padding: 4px 8px; border-radius: 4px; font-weight: 700; }
+        @media print { .no-print { display: none; } body { padding: 10px; } }
+      </style>
+    </head>
+    <body>
+      <div class="no-print" style="margin-bottom:12px; text-align:right;">
+        <button onclick="window.print()" style="padding:8px 16px; background:#0284c7; color:#fff; border:none; border-radius:6px; cursor:pointer; font-weight:bold;">🖨️ Print / Save PDF for WhatsApp</button>
+      </div>
+      <div class="top">
+        <div>
+          <h2 style="margin:0;">NVMSO - Question Paper &amp; Answer Key</h2>
+          <small>Narmada Valley Maths &amp; Science Olympiad</small>
+        </div>
+        <div style="text-align:right; font-size:12px;">
+          <div><strong>Roll No:</strong> ${escapeHtml(rollNo)}</div>
+          <div><strong>Score:</strong> ${escapeHtml(scoreDisplay)}</div>
+        </div>
+      </div>
+      <div class="meta">
+        <div><strong>Student Name:</strong> ${escapeHtml(studentName)}</div>
+        <div><strong>Organizer Code:</strong> ${escapeHtml(orgCode)}</div>
+        <div><strong>Class:</strong> ${escapeHtml(studentClass)}</div>
+        <div><strong>Subject:</strong> ${escapeHtml(subject)}</div>
+      </div>
+      <div class="legend">
+        <span style="background:#dcfce7; color:#14532d; border:1px solid #16a34a;">Green = Correct Answer</span>
+        <span style="background:#fee2e2; color:#7f1d1d; border:1px solid #dc2626;">Red = Student Clicked (Wrong)</span>
+      </div>
+      ${questionBlocksHtml.join("")}
+    </body>
+    </html>
+  `);
+  printWin.document.close();
+  printWin.focus();
+};
 
 function isPrincipalApproved(org) {
   const code = String(org?.code || org?.orgCode || "").trim().toUpperCase();
@@ -367,6 +711,12 @@ function computeOrganizerMetrics(org, onlineFeeConfig, offlineFeeConfig) {
 
 document.addEventListener("DOMContentLoaded", () => {
   startLiveClockTracker();
+
+  const searchInput = document.getElementById("central-quick-search");
+  if (searchInput && !searchInput.dataset.boundSearch) {
+    searchInput.dataset.boundSearch = "1";
+    searchInput.addEventListener("input", () => loadSchoolStudentLedger());
+  }
 
   if (sessionStorage.getItem("nvmso_admin_logged") === "true" && adminToken) {
     const loginScreen = document.getElementById("admin-login-screen");
@@ -1684,18 +2034,33 @@ window.loadSchoolRankings = function () {
   container.innerHTML = renderSplitRankCard(`🏫 ${sName}`, selectedCode, stList, false);
 };
 
+function getQuickSearchedStudents(list) {
+  const query = String(document.getElementById("central-quick-search")?.value || "")
+    .trim()
+    .toLowerCase();
+  if (!query) return list;
+
+  return list.filter(s => {
+    const roll = String(s?.rollNumber || s?.rollNo || "").toLowerCase();
+    const orgCode = String(s?.orgCode || s?.code || s?.organizerCode || "").toLowerCase();
+    return roll.includes(query) || orgCode.includes(query);
+  });
+}
+
 window.loadSchoolStudentLedger = function () {
   const tbody = document.getElementById("ledger-student-rows");
   const selectEl = document.getElementById("ledger-school-select");
   if (!tbody) return;
 
   const selectedCode = String(selectEl?.value || "ALL").trim().toUpperCase();
-  const list =
+  const schoolFiltered =
     selectedCode === "ALL"
       ? allStudentsCache
       : allStudentsCache.filter(
           s => String(s.orgCode || s.schoolCode || "").trim().toUpperCase() === selectedCode
         );
+
+  const list = getQuickSearchedStudents(schoolFiltered);
 
   if (!list.length) {
     tbody.innerHTML =
@@ -1705,7 +2070,7 @@ window.loadSchoolStudentLedger = function () {
 
   tbody.innerHTML = list
     .map(s => {
-      const stId = String(s.studentId || s.id || "").trim();
+      const stId = String(s.studentId || s.id || s.rollNumber || "").trim();
       const isApproved = s.paymentStatus === "Approved" || s.paymentVerified === true;
       const isDirectOnline = isDirectNvmsOnlineStudent(s);
       const examMode = getStudentExamMode(s);
@@ -1739,6 +2104,8 @@ window.loadSchoolStudentLedger = function () {
 
       const reExamBtn = `<button type="button" onclick="triggerStudentReexam('${escapeJsSingle(stId)}')" style="background:#7e22ce; color:#fff; border:none; padding:5px 10px; font-size:11px; border-radius:6px; cursor:pointer; margin:2px; font-weight:700;">🔁 Re-Exam</button>`;
 
+      const printKeyBtn = `<button type="button" onclick="printStudentAnswerKey('${escapeJsSingle(stId)}')" style="background:#0284c7; color:#fff; border:none; padding:5px 10px; font-size:11px; border-radius:6px; cursor:pointer; margin:2px; font-weight:700;">🖨️ Print Answer Key</button>`;
+
       const modeTag = `<span style="font-size:10px; color:${examMode === "offline" ? "#fbbf24" : "#38bdf8"}; font-weight:700;">${examMode.toUpperCase()}</span>`;
 
       return `
@@ -1752,7 +2119,7 @@ window.loadSchoolStudentLedger = function () {
             <span style="color:${isApproved ? "#4ade80" : "#f59e0b"}; font-weight:bold;">${escapeHtml(s.paymentStatus || "Pending")}</span>${utrHtml}
           </td>
           <td style="padding:10px;">${marksHtml}</td>
-          <td style="padding:10px;">${approveBtn}${scoreActionBtn}${reExamBtn}</td>
+          <td style="padding:10px;">${approveBtn}${scoreActionBtn}${reExamBtn}${printKeyBtn}</td>
         </tr>
       `;
     })
