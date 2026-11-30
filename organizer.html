@@ -18,7 +18,9 @@
       overflow-x: auto;
     }
     .panel-status-static,
-    .panel-status-static * {
+    .panel-status-static *,
+    #org-chat-panel-header,
+    #org-chat-panel-header * {
       animation: none !important;
     }
     @keyframes nvmsOrgChatBlink {
@@ -281,7 +283,7 @@
       </div>
     </div>
 
-    <!-- REGISTERED STUDENTS ROSTER -->
+    <!-- REGISTERED STUDENTS ROSTER (RANK-WISE WHEN RESULT DECLARED) -->
     <div class="card-box" style="border:1px solid #334155; margin-top: 15px;">
       <h3 style="color:#38bdf8; margin-bottom:15px;">📋 Registered Students Roster &amp; Fee Verification Gate</h3>
       <div style="width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch;">
@@ -300,12 +302,6 @@
           <tbody id="student-roster-rows" style="color: #f8fafc;"></tbody>
         </table>
       </div>
-    </div>
-
-    <!-- OFFICIAL RESULT & RANKING VIEW -->
-    <div id="org-result-ranking-box" class="card-box hidden" style="border:2px solid #facc15; margin-top: 15px; background: #0f172a;">
-      <h3 style="color:#facc15; margin-bottom:10px;">🏆 Official Class-wise Result &amp; Ranking</h3>
-      <div id="org-ranking-content" style="font-size: 13px; color: #cbd5e1;">Result declared. Loading ranking table...</div>
     </div>
 
     <!-- TEXT-MESSAGE STYLE SUPPORT CHAT BOX -->
@@ -334,6 +330,6 @@
   </div>
 </div>
 
-<script src="organizer.js?v=48"></script>
+<script src="organizer.js?v=49"></script>
 </body>
 </html>
