@@ -1786,8 +1786,6 @@ def get_all_questions():
         for doc in db.collection("questions").stream():
             qd = doc.to_dict() or {}
             qd["id"] = doc.id
-            qd.pop("correctOption", None)
-            qd.pop("answer", None)
             questions.append(qd)
         return jsonify({"status": "success", "questions": questions}), 200
     except Exception as e:
