@@ -117,7 +117,7 @@ button {
 }
 
 /* ==========================================================================
-   2. UPI PAY BUTTON & TABLE UI ENHANCEMENTS
+   2. UPI PAY BUTTON, CHAT THREAD & BADGE ENHANCEMENTS
    ========================================================================== */
 table {
   width: 100%;
@@ -138,7 +138,6 @@ th {
   font-weight: 700;
 }
 
-/* Direct & Referral UPI Pay Button Styling inside Tables */
 td a[href^="upi://pay"] {
   display: inline-block;
   background: #10b981;
@@ -154,6 +153,99 @@ td a[href^="upi://pay"] {
 
 td a[href^="upi://pay"]:hover {
   background: #059669;
+}
+
+@keyframes adminPulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.4;
+    transform: scale(1.04);
+  }
+}
+
+.admin-blink-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  color: #facc15;
+  background: rgba(250, 204, 21, 0.14);
+  border: 1px solid #facc15;
+  animation: adminPulse 1.3s infinite ease-in-out;
+}
+
+.admin-unread-badge {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #25d366;
+  color: #020617;
+  font-size: 10px;
+  font-weight: 900;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid #0f172a;
+}
+
+.admin-chat-thread {
+  height: 240px;
+  overflow-y: auto;
+  background: #020617;
+  border: 1px solid #334155;
+  border-radius: 10px;
+  padding: 12px;
+  margin-bottom: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.admin-msg-row {
+  display: flex;
+  flex-direction: column;
+  max-width: 78%;
+}
+
+.admin-msg-row.outgoing {
+  align-self: flex-end;
+  align-items: flex-end;
+}
+
+.admin-msg-row.incoming {
+  align-self: flex-start;
+  align-items: flex-start;
+}
+
+.admin-msg-bubble {
+  padding: 9px 13px;
+  border-radius: 12px;
+  font-size: 12px;
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.admin-msg-row.outgoing .admin-msg-bubble {
+  background: #7e22ce;
+  color: #ffffff;
+  border-bottom-right-radius: 4px;
+}
+
+.admin-msg-row.incoming .admin-msg-bubble {
+  background: #1e293b;
+  color: #f8fafc;
+  border: 1px solid #334155;
+  border-bottom-left-radius: 4px;
 }
 
 /* ==========================================================================
@@ -303,4 +395,5 @@ hr {
   .card-box, .control-box { padding: 15px; }
   th, td { padding: 8px 6px; font-size: 12px; }
   .welcome-title { font-size: 22px; }
+  .admin-msg-row { max-width: 90%; }
 }
