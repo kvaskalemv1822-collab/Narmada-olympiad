@@ -2,9 +2,9 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=1280, initial-scale=1.0, maximum-scale=2.0, user-scalable=yes">
-  <title>NVMSO - School Coordinator Panel</title>
-  <link rel="stylesheet" href="organizer.css?v=46">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>NVMSO - School Coordinator Portal 2026</title>
+  <link rel="stylesheet" href="organizer.css?v=35">
   <style>
     .nvms-logo-title span:nth-child(1) { color: #38bdf8; }
     .nvms-logo-title span:nth-child(2) { color: #4ade80; }
@@ -12,324 +12,224 @@
     .nvms-logo-title span:nth-child(4) { color: #f87171; }
     .nvms-logo-title span:nth-child(5) { color: #c084fc; }
     .hidden { display: none !important; }
-    html, body {
-      min-width: 1180px;
-      width: 100%;
-      overflow-x: auto;
-    }
-    .panel-status-static,
-    .panel-status-static *,
-    #org-chat-panel-header,
-    #org-chat-panel-header * {
-      animation: none !important;
-    }
-    @keyframes nvmsOrgChatBlink {
-      0%, 100% {
-        background-color: #0284c7;
-        color: #ffffff;
-        box-shadow: 0 0 0 0 rgba(250, 204, 21, 0.9), 0 0 12px rgba(250, 204, 21, 0.85);
-        transform: scale(1);
-      }
-      50% {
-        background-color: #facc15;
-        color: #090d16;
-        box-shadow: 0 0 0 6px rgba(250, 204, 21, 0), 0 0 18px rgba(250, 204, 21, 1);
-        transform: scale(1.06);
-      }
-    }
-    .org-chat-btn-blink {
-      animation: nvmsOrgChatBlink 0.9s infinite ease-in-out !important;
-      border: 1px solid #fef08a !important;
-      font-weight: 900 !important;
-    }
   </style>
 </head>
-<body style="background:#0b0f19; padding:15px; color:#fff;">
+<body>
 
-<div id="org-main-container" class="container" style="width: 100%; max-width: 1240px; margin: 0 auto;">
-
-  <div style="text-align: center; border-bottom: 1px solid #374151; padding-bottom: 15px; margin-bottom: 20px;">
-    <h1 class="nvms-logo-title" style="margin: 0; font-size: 26px; font-weight: 900; letter-spacing: 2px;">
-      🏫 <span>N</span><span>V</span><span>M</span><span>S</span><span>O</span> School Coordinator Panel
+<div class="container">
+  <div style="text-align: center; border-bottom: 1px solid #334155; padding-bottom: 15px; margin-bottom: 18px;">
+    <h1 class="nvms-logo-title" style="margin: 0; font-size: 28px; font-weight: 900; letter-spacing: 2px;">
+      <span>N</span><span>V</span><span>M</span><span>S</span><span>O</span> COORDINATOR DESK
     </h1>
-    <div class="admin-subtitle" style="margin: 4px 0 0 0; color: #94a3b8;">Narmada Valley Maths &amp; Science Olympiad 2026</div>
+    <div style="color: #94a3b8; font-size: 13px; margin-top: 4px;">
+      Narmada Valley Maths &amp; Science Olympiad 2026
+    </div>
+    <div id="org-live-sync-bar" class="hidden" style="margin-top: 8px; font-size: 11px; color: #94a3b8;">
+      <span class="org-live-pill">● AUTO-SYNC LIVE (4.5s)</span>
+      <span id="org-last-sync-time" style="margin-left: 8px; color: #64748b;"></span>
+    </div>
   </div>
 
-  <!-- AUTH SECTION -->
-  <div id="org-auth-section" class="login-card" style="max-width:450px; margin: 30px auto 0 auto; background:#0f172a; padding:25px; border-radius:12px; border:1px solid #334155;">
+  <!-- BROADCAST NOTICE TICKER -->
+  <div id="org-broadcast-banner" class="hidden" style="background: rgba(245, 158, 11, 0.14); border: 1px solid #f59e0b; color: #fde68a; padding: 10px 14px; border-radius: 8px; margin-bottom: 16px; font-size: 13px; font-weight: 600;"></div>
 
-    <!-- LOGIN BOX -->
-    <div id="org-login-box">
-      <h3 style="color:#38bdf8; text-align:center; margin-bottom:15px;">🔑 Coordinator Security Login</h3>
-      <form onsubmit="event.preventDefault(); verifyOrgLogin();">
-        <div style="margin-bottom:14px;">
-          <label for="org-code-input">Enter Registered Organizer Code:</label>
-          <input type="text" id="org-code-input" placeholder="e.g. NVMS000" autocomplete="username" required>
-        </div>
-        <div style="margin-bottom:10px;">
-          <label for="org-pass-input">Enter Dashboard Password:</label>
-          <input type="password" id="org-pass-input" placeholder="Password" autocomplete="current-password" required>
-        </div>
-        <div style="text-align:right; margin-bottom:16px;">
-          <a href="#" style="color:#facc15; font-size:12px; font-weight:600; text-decoration:none;" onclick="event.preventDefault(); switchOrgTab('forgot');">🔒 Forgot Password?</a>
-        </div>
-        <button type="submit" class="btn-primary" style="background:#38bdf8; color:#020617; width:100%; cursor:pointer;">Authenticate Dashboard</button>
-      </form>
-      <p style="margin-top:16px; text-align:center; font-size:13px; color:#94a3b8;">
-        New Coordinator School? <a href="#" style="color:#38bdf8; font-weight:bold; text-decoration:none;" onclick="event.preventDefault(); switchOrgTab('reg');">Create Profile Account</a>
-      </p>
+  <!-- AUTH TABS: LOGIN / REGISTER / RECOVER -->
+  <div id="org-auth-wrapper" class="card-box">
+    <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:18px;">
+      <button type="button" id="tab-org-login" onclick="switchOrgAuthTab('login')" class="btn-primary" style="flex:1; min-width:120px;">🔑 Login</button>
+      <button type="button" id="tab-org-register" onclick="switchOrgAuthTab('register')" class="btn-primary" style="flex:1; min-width:120px; background:#334155;">📝 New Registration</button>
+      <button type="button" id="tab-org-recover" onclick="switchOrgAuthTab('recover')" class="btn-primary" style="flex:1; min-width:120px; background:#334155;">🔓 Recover Password</button>
     </div>
 
-    <!-- FORGOT PASSWORD BOX -->
-    <div id="org-forgot-box" class="hidden">
-      <h3 style="color:#facc15; text-align:center; margin-bottom:15px;">🔓 Recover Password via PIN &amp; Mobile</h3>
-      <form onsubmit="event.preventDefault(); handleForgotPassword();">
-        <div style="margin-bottom:10px;">
-          <label for="forgot-org-code">Organizer Code:</label>
-          <input type="text" id="forgot-org-code" placeholder="e.g. NVMS000" required>
-        </div>
-        <div style="margin-bottom:10px;">
-          <label for="forgot-mobile">Registered Mobile Number:</label>
-          <input type="tel" id="forgot-mobile" maxlength="10" placeholder="10-digit mobile number" required>
-        </div>
-        <div style="margin-bottom:12px;">
-          <label for="forgot-pin">6-Digit Security PIN:</label>
-          <input type="password" id="forgot-pin" maxlength="6" placeholder="6-digit PIN" required>
-        </div>
-        <div style="margin-bottom:14px;">
-          <label for="forgot-new-pass">New Password (Optional - leave blank to view/reset):</label>
-          <input type="password" id="forgot-new-pass" placeholder="Enter new password" autocomplete="new-password">
-        </div>
-        <button type="submit" class="btn-primary" style="background:#facc15; color:#020617; width:100%; cursor:pointer;">Verify &amp; Recover Password</button>
-      </form>
-      <p style="margin-top:14px; text-align:center; font-size:13px;">
-        <a href="#" style="color:#94a3b8; text-decoration:none;" onclick="event.preventDefault(); switchOrgTab('login');">⬅ Back to Login</a>
-      </p>
-    </div>
-
-    <!-- REGISTER BOX -->
-    <div id="org-reg-box" class="hidden">
-      <div style="background: rgba(56, 189, 248, 0.12); border: 1px dashed #38bdf8; padding: 10px 12px; border-radius: 8px; margin-bottom: 12px; font-size: 12px; color: #bae6fd;">
-        <span>Fill all fields &amp; tick Terms box below, then submit to generate your Organizer Code.</span>
+    <!-- LOGIN FORM -->
+    <div id="org-login-panel">
+      <div style="margin-bottom:12px;">
+        <label for="org-login-code">Organizer School Code (e.g. NVMS101):</label>
+        <input type="text" id="org-login-code" placeholder="NVMS101" style="text-transform:uppercase;">
       </div>
-      <h3 style="color:#4ade80; text-align:center; margin-bottom:15px;">📝 Create Associated Desk Account</h3>
-      <form id="org-reg-form" onsubmit="event.preventDefault(); handleOrganizerRegister();">
-        <div style="margin-bottom:10px;">
-          <label for="new-org-name">Full Name of Coordinator:</label>
-          <input type="text" id="new-org-name" required>
-        </div>
-        <div style="margin-bottom:10px;">
-          <label for="new-org-school">School Authorized Full Name:</label>
-          <input type="text" id="new-org-school" placeholder="e.g. Govt Excellence School" required>
-        </div>
-        <div style="margin-bottom:10px;">
-          <label for="new-org-contact">WhatsApp Contact Number:</label>
-          <input type="tel" id="new-org-contact" maxlength="10" required>
-        </div>
-        <div style="margin-bottom:10px;">
-          <label for="new-org-pass">Create Secure Password:</label>
-          <input type="password" id="new-org-pass" autocomplete="new-password" required>
-        </div>
-        <div style="margin-bottom:10px;">
-          <label for="new-org-pin">Secret Security PIN (Strictly 6-Digits):</label>
-          <input type="password" id="new-org-pin" maxlength="6" placeholder="e.g. 123456" required>
-        </div>
-        <div style="margin-bottom:10px;">
-          <label for="new-org-ref">Referral Code (Optional):</label>
-          <input type="text" id="new-org-ref">
-        </div>
-
-        <div style="display: flex; align-items: flex-start; gap: 10px; margin: 12px 0; background: #020617; padding: 10px; border-radius: 6px; border: 1px solid #334155;">
-          <input type="checkbox" id="org-terms-check" style="width: 20px; height: 20px; cursor: pointer; margin-top: 2px;" required>
-          <label for="org-terms-check" style="font-size: 12px; color: #cbd5e1; cursor: pointer; line-height: 1.5; margin-bottom: 0;">
-            I agree to the <a href="terms.html" target="_blank" rel="noopener" style="color:#38bdf8; text-decoration:underline; font-weight:700;">NVMSO 2026 Terms &amp; Conditions</a>, examination guidelines, financial commission structure, and data security policies.
-          </label>
-        </div>
-
-        <button type="submit" class="btn-primary" style="background:#10b981; color:#fff; width:100%; cursor:pointer;">Register Dashboard Account</button>
-      </form>
-      <p style="margin-top:14px; text-align:center; font-size:13px;">
-        <a href="#" style="color:#94a3b8; text-decoration:none;" onclick="event.preventDefault(); switchOrgTab('login');">⬅ Back to Login</a>
-      </p>
+      <div style="margin-bottom:14px;">
+        <label for="org-login-pass">Password:</label>
+        <input type="password" id="org-login-pass" placeholder="Enter your password" onkeydown="if(event.key==='Enter') loginOrganizer();">
+      </div>
+      <div id="org-auth-msg" style="color:#fca5a5; font-size:12px; margin-bottom:10px; min-height:16px;"></div>
+      <button type="button" id="btn-org-login" onclick="loginOrganizer()" class="btn-primary" style="width:100%;">Login to Coordinator Desk</button>
     </div>
 
-  </div>
-
-  <!-- DASHBOARD MAIN VIEW -->
-  <div id="org-view" class="hidden" style="margin-top:20px;">
-
-    <div class="card-box" style="display: flex; justify-content: space-between; align-items: center; background: #0f172a; padding: 12px 20px; border-radius: 10px; margin-bottom: 15px; border: 1px solid #334155;">
-      <div class="panel-status-static" style="display:flex; align-items:center; gap:8px;">
-        <span style="display:inline-block; width:9px; height:9px; border-radius:50%; background:#4ade80;"></span>
-        <span style="font-size: 13px; color: #4ade80; font-weight: bold;">Panel Active &amp; Auto-Synced (Full Landscape Mode)</span>
-      </div>
-      <div style="display:flex; gap:10px; align-items:center;">
-        <button id="org-header-chat-btn" type="button" onclick="openOrganizerChatFromHeader()" class="wa-chat-header-btn" style="background: #0284c7; color: #fff; padding: 8px 14px; font-size: 12px; border-radius: 6px; border:none; font-weight:bold; cursor:pointer; position:relative;">
-          💬 Chat Support
-          <span id="header-chat-badge" class="wa-notif-badge hidden">0</span>
-        </button>
-        <button id="org-logout-btn" type="button" onclick="logoutOrganizerSession()" style="background: #dc2626; color: #fff; padding: 8px 14px; font-size: 12px; border-radius: 6px; border:none; cursor:pointer;">🔴 Logout</button>
-      </div>
-    </div>
-
-    <!-- BROADCAST NOTICE -->
-    <div id="admin-notice-banner" class="card-box hidden" style="border:1px solid #fbbf24; background:rgba(251,191,36,0.1); margin-bottom:15px; padding:15px;">
-      <div style="display:flex; align-items:center; gap:8px; margin-bottom:4px;">
-        <p style="color:#fbbf24; font-weight:700; margin:0;">📢 Broadcast Alert from NVMS:</p>
-      </div>
-      <p id="notice-text" style="font-size:13px; margin:0; color:#e2e8f0;"></p>
-    </div>
-
-    <!-- SCHOOL NAME & ORGANIZER CODE HEADER CARD -->
-    <div class="card-box" style="border:2px solid #38bdf8; background: linear-gradient(135deg, #0f172a, #1e293b); text-align: center; padding: 20px;">
-      <h2 id="display-school-name" style="color: #4ade80; font-size: 22px; margin-bottom: 8px; font-weight: 800;">-- School Name --</h2>
-      <p style="margin: 0; font-size: 15px; color: #f8fafc;">Organizer Assigned Code: <strong id="display-org-code" style="color:#facc15; background:#1e293b; padding:3px 10px; border-radius:6px; font-size:16px;">--</strong></p>
-    </div>
-
-    <!-- EXAM PARAMETERS, EXAM DATE & UPI PROFILE -->
-    <div class="card-box" style="border:1px solid #10b981; margin-top: 15px;">
-      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
-        <h3 style="color:#10b981; margin:0;">⚙️ Student Examination Parameters &amp; Payout UPI</h3>
-        <span style="font-size:11px; color:#94a3b8; font-weight:700;">SELECT MODE &amp; EXAM DATE (+3 DAYS MIN)</span>
-      </div>
-
-      <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; margin: 12px 0;">
+    <!-- REGISTER FORM -->
+    <div id="org-register-panel" class="hidden">
+      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:12px; margin-bottom:12px;">
         <div>
-          <label for="org-exam-mode-select">Choose Applicable Mode for Enrolled Candidates:</label>
-          <select id="org-exam-mode-select" onchange="updateExamMode(this.value)" style="background:#020617; color:#fff; border:1px solid #475569; padding:10px; border-radius:6px; width:100%;">
-            <option value="">Select Application Mode</option>
-            <option id="opt-online-fee" value="online">Online Mode (Smart Smartphone/PC - ₹100 Fee)</option>
-            <option id="opt-offline-fee" value="offline">Offline Desk Mode (OMR / Physical Sheet Paper - ₹120 Fee)</option>
+          <label for="org-reg-school">School Name:</label>
+          <input type="text" id="org-reg-school" placeholder="Enter School Name">
+        </div>
+        <div>
+          <label for="org-reg-name">Coordinator Full Name:</label>
+          <input type="text" id="org-reg-name" placeholder="Enter Coordinator Name">
+        </div>
+        <div>
+          <label for="org-reg-contact">10-Digit Mobile Number:</label>
+          <input type="tel" id="org-reg-contact" maxlength="10" placeholder="9876543210">
+        </div>
+        <div>
+          <label for="org-reg-pin">6-Digit Security PIN (for recovery):</label>
+          <input type="password" id="org-reg-pin" maxlength="6" placeholder="6-digit PIN">
+        </div>
+        <div>
+          <label for="org-reg-pass">Create Password (min 4 chars):</label>
+          <input type="password" id="org-reg-pass" placeholder="Create password">
+        </div>
+        <div>
+          <label for="org-reg-ref">Referral Code (Optional):</label>
+          <input type="text" id="org-reg-ref" placeholder="NVMS..." style="text-transform:uppercase;">
+        </div>
+      </div>
+      <div id="org-reg-msg" style="font-size:12px; margin-bottom:10px; min-height:16px; color:#fca5a5;"></div>
+      <button type="button" id="btn-org-register" onclick="registerOrganizer()" class="btn-primary" style="background:#10b981; width:100%;">Create Coordinator Account</button>
+    </div>
+
+    <!-- RECOVER PASSWORD FORM -->
+    <div id="org-recover-panel" class="hidden">
+      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap:12px; margin-bottom:12px;">
+        <div>
+          <label for="org-rec-code">Organizer Code:</label>
+          <input type="text" id="org-rec-code" placeholder="NVMS101" style="text-transform:uppercase;">
+        </div>
+        <div>
+          <label for="org-rec-contact">Registered Mobile:</label>
+          <input type="tel" id="org-rec-contact" maxlength="10" placeholder="10-digit mobile">
+        </div>
+        <div>
+          <label for="org-rec-pin">6-Digit Security PIN:</label>
+          <input type="password" id="org-rec-pin" maxlength="6" placeholder="6-digit PIN">
+        </div>
+        <div>
+          <label for="org-rec-newpass">New Password (min 4 chars):</label>
+          <input type="password" id="org-rec-newpass" placeholder="New password">
+        </div>
+      </div>
+      <div id="org-rec-msg" style="font-size:12px; margin-bottom:10px; min-height:16px; color:#fca5a5;"></div>
+      <button type="button" id="btn-org-recover" onclick="recoverOrganizerPassword()" class="btn-primary" style="background:#f59e0b; color:#020617; width:100%;">Reset Password</button>
+    </div>
+  </div>
+
+  <!-- ORGANIZER DASHBOARD -->
+  <div id="org-dashboard" class="hidden">
+    <div class="card-box" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+      <div>
+        <h2 id="org-welcome-title" style="color:#38bdf8; font-size:20px;">School Coordinator</h2>
+        <div id="org-meta-sub" style="color:#94a3b8; font-size:12px; margin-top:4px;"></div>
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button type="button" onclick="refreshOrganizerNow()" class="btn-primary" style="background:#0284c7; padding:9px 14px; font-size:12px;">🔄 Sync Now</button>
+        <button type="button" onclick="logoutOrganizer()" class="btn-primary" style="background:#dc2626; padding:9px 14px; font-size:12px;">🚪 Logout</button>
+      </div>
+    </div>
+
+    <!-- FINANCIAL & COMMISSION METRICS -->
+    <div id="org-financial-cards" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:12px; margin-top:15px;"></div>
+
+    <!-- PROFILE, EXAM MODE, NOC & PAYOUT SETTINGS -->
+    <div class="card-box" style="border: 1px solid #38bdf8;">
+      <h3 style="color:#38bdf8; margin-bottom:12px;">⚙️ School Mode, NOC Permission, Payout UPI &amp; Signature</h3>
+      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:12px; margin-bottom:12px;">
+        <div>
+          <label for="org-exam-mode">Examination Mode:</label>
+          <select id="org-exam-mode">
+            <option value="">-- Select Mode --</option>
+            <option value="online">Online Mode</option>
+            <option value="offline">Offline Desk Mode</option>
           </select>
         </div>
-
         <div>
-          <label for="org-exam-date-input">Scheduled Exam Date (Min 3 Days After Registration):</label>
-          <div style="display: flex; gap: 8px;">
-            <input type="date" id="org-exam-date-input" onchange="handleExamDateChange(this.value)" style="flex: 1;">
-            <button type="button" onclick="saveOrganizerExamDate()" class="btn-primary" style="background:#0284c7; padding: 10px 14px; width:auto; cursor:pointer;">📅 Set Date</button>
-          </div>
-          <small id="org-exam-date-note" style="display:block; margin-top:5px; font-size:11px; color:#94a3b8;">Exam date must be at least 3 days after student registration.</small>
+          <label for="org-payout-upi">Payout UPI ID (for 5% Referral):</label>
+          <input type="text" id="org-payout-upi" placeholder="coordinator@upi">
         </div>
-
         <div>
-          <label for="org-upi-input">Your Registered UPI ID (For Commission Payouts):</label>
-          <div style="display: flex; gap: 8px;">
-            <input type="text" id="org-upi-input" placeholder="e.g. coordinator@upi" style="flex: 1;">
-            <button type="button" onclick="saveOrganizerUpi()" class="btn-primary" style="background:#10b981; padding: 10px 16px; width:auto; cursor:pointer;">💾 Save UPI</button>
-          </div>
-          <small id="org-upi-status-text" style="display:block; margin-top:5px; font-size:11px; color:#94a3b8;"></small>
+          <label for="org-signature">Coordinator Signature / Seal Text:</label>
+          <input type="text" id="org-signature" placeholder="Signatory Name / Designation">
         </div>
       </div>
+      <div style="margin-bottom:14px;">
+        <label style="display:inline-flex; align-items:center; gap:8px; cursor:pointer; color:#4ade80;">
+          <input type="checkbox" id="org-principal-approved">
+          <span>Principal Permission NOC Confirmed (Unlocks Student Registration)</span>
+        </label>
+      </div>
+      <div id="org-profile-feedback" style="font-size:12px; margin-bottom:10px; min-height:16px;"></div>
+      <button type="button" onclick="saveOrganizerProfile()" class="btn-primary" style="background:#10b981;">💾 Save Settings</button>
+    </div>
 
-      <p style="font-size:13px; color:#94a3b8;">Selected Application Mode Fee: <strong style="color:#fbbf24;"><span id="current-applicable-fee">Select Application Mode</span></strong> <span id="commission-base-note" style="font-size:11px; color:#64748b;">(15% Direct &amp; 5% Referral calculated on Online Fee ₹100 base)</span></p>
-
-      <hr style="border-color:#1e293b; margin: 15px 0;">
-
-      <div id="principal-verify-box" style="background:#020617; padding:15px; border-radius:8px; border:1px solid #334155;">
-        <div style="display:flex; align-items:center; gap:12px;">
-          <input type="checkbox" id="principal-perm-checkbox" style="width:22px; height:22px; cursor:pointer;" onchange="togglePrincipalPermission(this.checked)">
-          <label for="principal-perm-checkbox" style="margin-bottom:0; cursor:pointer; color:#e2e8f0; font-size:13px;">I verify that the School Principal approval signed authorization certificate has been uploaded/confirmed.</label>
+    <!-- SETTLEMENT & REFERRAL PAYOUT ACTIONS -->
+    <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap:15px; margin-top:15px;">
+      <div class="card-box" style="margin-top:0; border:1px solid #f59e0b;">
+        <h3 style="color:#facc15; margin-bottom:10px;">🏦 Submit Net Cash Settlement to NVMSO</h3>
+        <div id="org-settlement-info" style="font-size:12px; color:#cbd5e1; margin-bottom:10px;"></div>
+        <div style="margin-bottom:10px;">
+          <label for="org-settle-utr">UTR / Reference Number:</label>
+          <input type="text" id="org-settle-utr" placeholder="Enter transaction UTR">
         </div>
-        <small id="principal-perm-status" style="display:block; margin-top:6px; margin-left:34px; font-size:11px; color:#94a3b8;">Status: Pending confirmation</small>
+        <div style="margin-bottom:10px;">
+          <label for="org-settle-amount">Amount (₹):</label>
+          <input type="number" id="org-settle-amount" min="1" placeholder="Amount in INR">
+        </div>
+        <div id="org-settle-msg" style="font-size:12px; margin-bottom:8px; min-height:16px;"></div>
+        <button type="button" onclick="submitOrganizerSettlement()" class="btn-primary" style="background:#f59e0b; color:#020617; width:100%;">Submit Settlement</button>
+      </div>
+
+      <div class="card-box" style="margin-top:0; border:1px solid #38bdf8;">
+        <h3 style="color:#38bdf8; margin-bottom:10px;">💸 Request Referral Commission Payout</h3>
+        <div id="org-payout-info" style="font-size:12px; color:#cbd5e1; margin-bottom:10px;"></div>
+        <div style="margin-bottom:10px;">
+          <label for="org-payout-req-upi">UPI ID:</label>
+          <input type="text" id="org-payout-req-upi" placeholder="coordinator@upi">
+        </div>
+        <div style="margin-bottom:10px;">
+          <label for="org-payout-req-amount">Payout Amount (₹):</label>
+          <input type="number" id="org-payout-req-amount" min="1" placeholder="Amount in INR">
+        </div>
+        <div id="org-payout-msg" style="font-size:12px; margin-bottom:8px; min-height:16px;"></div>
+        <button type="button" onclick="requestOrganizerPayout()" class="btn-primary" style="background:#0284c7; width:100%;">Request Payout</button>
       </div>
     </div>
 
-    <!-- FINANCIAL LEDGER & COMMISSION MATRIX -->
-    <div class="card-box" style="border:1px solid #f59e0b; margin-top: 15px;">
-      <h3 style="color:#f59e0b; margin-top:0; margin-bottom:15px;">💰 Financial Ledger &amp; Commission Matrix</h3>
-
-      <div style="display:grid; grid-template-columns: repeat(6, 1fr); gap:12px;">
-        <div style="background:#020617; padding:14px; border-radius:8px; border:1px solid #334155;">
-          <p style="font-size:11px; color:#94a3b8; margin:0;">Approved Registrations</p>
-          <h2 id="fin-total-regs" style="color:#ffffff; margin:5px 0 0 0; font-size:20px;">0</h2>
-        </div>
-        <div style="background:#020617; padding:14px; border-radius:8px; border:1px solid #334155;">
-          <p style="font-size:11px; color:#94a3b8; margin:0;">Cash Collected (By You)</p>
-          <h2 id="fin-cash-held" style="color:#fbbf24; margin:5px 0 0 0; font-size:20px;">₹0</h2>
-        </div>
-        <div style="background:#020617; padding:14px; border-radius:8px; border:1px solid #334155;">
-          <p style="font-size:11px; color:#94a3b8; margin:0;">Online Collected (NVMS)</p>
-          <h2 id="fin-online-collected" style="color:#38bdf8; margin:5px 0 0 0; font-size:20px;">₹0</h2>
-        </div>
-        <div style="background:#020617; padding:14px; border-radius:8px; border:1px solid #334155;">
-          <p style="font-size:11px; color:#94a3b8; margin:0;">Direct Comm. (15% Base)</p>
-          <h2 id="fin-direct-comm" style="color:#4ade80; margin:5px 0 0 0; font-size:20px;">₹0</h2>
-        </div>
-        <div style="background:#020617; padding:14px; border-radius:8px; border:1px solid #334155;">
-          <p style="font-size:11px; color:#94a3b8; margin:0;">Referral Comm. (5% Base)</p>
-          <h2 id="fin-ref-comm" style="color:#c084fc; margin:5px 0 0 0; font-size:20px;">₹0</h2>
-        </div>
-        <div style="background:#020617; padding:14px; border-radius:8px; border:1px solid #334155;">
-          <p id="fin-settlement-label" style="font-size:11px; color:#94a3b8; margin:0;">Pay to NVMS / Payout</p>
-          <h2 id="fin-settlement-amount" style="color:#facc15; margin:5px 0 0 0; font-size:20px;">₹0</h2>
-        </div>
+    <!-- LIVE CHAT WITH CENTRAL COMMAND -->
+    <div class="card-box" style="border: 1px solid #c084fc;">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+        <h3 style="color:#c084fc; margin:0;">💬 Live Chat with Central Command</h3>
+        <span class="org-live-pill">LIVE CHAT SYNC</span>
       </div>
-
-      <!-- DYNAMIC FINANCIAL ACTION CONTAINER -->
-      <div id="dynamic-financial-action-container" style="margin-top: 18px; background: #020617; padding: 16px; border-radius: 8px; border: 1px solid #334155;">
-        <div style="display:flex; flex-wrap:wrap; align-items:flex-end; gap:12px;">
-          <div style="flex:1; min-width:240px;">
-            <label for="payout-upi-input" style="color:#c084fc;">Referral Commission Payout UPI ID (Edit for New UPI):</label>
-            <input type="text" id="payout-upi-input" placeholder="Enter new or registered UPI ID (e.g. name@okaxis)">
-            <small id="payout-active-upi-note" style="display:block; margin-top:4px; font-size:11px; color:#94a3b8;">Active Saved UPI: Not set</small>
-          </div>
-          <div style="width:180px;">
-            <label for="payout-amount-input" style="color:#facc15;">Payout Amount (₹):</label>
-            <input type="number" id="payout-amount-input" min="1" step="1" placeholder="Amount">
-          </div>
-          <button type="button" id="btn-request-ref-payout" onclick="submitOrganizerPayoutRequest()" class="btn-primary" style="background:#c084fc; color:#020617; width:auto; padding:12px 18px; cursor:pointer;">💸 Request Referral Payout</button>
-        </div>
+      <div id="org-chat-messages" class="org-chat-thread">
+        <p style="color:#64748b; font-size:12px; text-align:center;">No messages yet. Send a message to Central Command.</p>
+      </div>
+      <div id="org-chat-feedback" style="font-size:11px; min-height:16px; margin-bottom:8px; color:#94a3b8;"></div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <input type="text" id="org-chat-input" placeholder="Type message to Central Command..." onkeydown="if(event.key==='Enter'){event.preventDefault();sendOrganizerChatMessage();}" style="flex:1; min-width:220px;">
+        <button type="button" id="btn-send-org-chat" onclick="sendOrganizerChatMessage()" class="btn-primary" style="background:#9333ea; width:auto; padding:10px 18px;">Send</button>
       </div>
     </div>
 
-    <!-- REGISTERED STUDENTS ROSTER (RANK-WISE WHEN RESULT DECLARED) -->
-    <div class="card-box" style="border:1px solid #334155; margin-top: 15px;">
-      <h3 style="color:#38bdf8; margin-bottom:15px;">📋 Registered Students Roster &amp; Fee Verification Gate</h3>
-      <div style="width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch;">
-        <table style="width: 100%; min-width: 950px; border-collapse: collapse; text-align: left; font-size: 13px;">
+    <!-- REGISTERED STUDENTS TABLE -->
+    <div class="card-box" style="border: 1px solid #10b981;">
+      <h3 style="color:#4ade80; margin-bottom:12px;">🎓 Registered Students &amp; Cash Approvals</h3>
+      <div style="overflow-x:auto;">
+        <table>
           <thead>
-            <tr style="border-bottom: 2px solid #334155; color: #94a3b8;">
-              <th style="padding: 10px;">Student Name</th>
-              <th style="padding: 10px;">Roll Number</th>
-              <th style="padding: 10px;">Class</th>
-              <th style="padding: 10px;">Mode</th>
-              <th style="padding: 10px;">Marks &amp; Percentage</th>
-              <th style="padding: 10px;">Payment Status &amp; UTR</th>
-              <th style="padding: 10px;">Action / Approval</th>
+            <tr>
+              <th>Roll No</th>
+              <th>Student Name</th>
+              <th>Class / Stream</th>
+              <th>Mode &amp; Status</th>
+              <th>Marks / %</th>
+              <th>Action</th>
             </tr>
           </thead>
-          <tbody id="student-roster-rows" style="color: #f8fafc;"></tbody>
+          <tbody id="org-students-rows"></tbody>
         </table>
       </div>
     </div>
-
-    <!-- TEXT-MESSAGE STYLE SUPPORT CHAT BOX -->
-    <div id="organizer-support-chat-section" class="card-box chat-panel-card" style="border: 1px solid #0284c7; margin-top: 15px; background: #020617;">
-      <div id="org-chat-panel-header" class="chat-panel-header" onclick="toggleOrganizerChatBox()">
-        <div style="display:flex; align-items:center; gap:10px;">
-          <h3 style="color: #38bdf8; margin-bottom: 0; font-size: 16px;">💬 Direct Support Chat &amp; Payment Dispute Resolver</h3>
-          <span id="panel-chat-badge" class="wa-notif-badge hidden">0</span>
-        </div>
-        <span id="chat-toggle-icon" style="color: #facc15; font-weight: bold; font-size: 14px;">▼ Open Chat</span>
-      </div>
-      <div id="organizer-chat-collapsible-area" class="hidden" style="margin-top: 14px; border-top: 1px solid #1e293b; padding-top: 12px;">
-        <div id="organizer-chat-box" class="msg-thread-box">
-          <p style="color: #64748b; font-size: 12px; text-align: center;">Loading messages...</p>
-        </div>
-        <div id="organizer-chat-feedback" style="font-size: 11px; min-height: 16px; margin-bottom: 8px; color: #94a3b8;"></div>
-        <div class="msg-composer-bar">
-          <input type="text" id="organizer-chat-input" placeholder="Write a text message or payment dispute note..." onkeydown="if(event.key==='Enter'){event.preventDefault();sendOrganizerQuery();}" style="flex: 1; min-width: 200px;">
-          <label for="organizer-chat-file" class="msg-photo-btn">📷 Photo</label>
-          <input type="file" id="organizer-chat-file" accept="image/*" style="display: none;">
-          <button type="button" id="btn-send-org-chat" onclick="sendOrganizerQuery()" class="btn-primary" style="background: #0284c7; width: auto; cursor:pointer;">Send</button>
-        </div>
-      </div>
-    </div>
-
   </div>
 </div>
 
-<script src="organizer.js?v=49"></script>
+<script src="organizer.js?v=35"></script>
 </body>
 </html>
