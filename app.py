@@ -190,6 +190,20 @@ def _verify_secret_value(plain_val: str, stored_val: str) -> bool:
     return hmac.compare_digest(plain_val, stored_val)
 
 
+def _parse_bool_flag(val):
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, (int, float)):
+        return bool(val)
+    if isinstance(val, str):
+        low = val.strip().lower()
+        if low in ("true", "1", "yes", "approved", "checked"):
+            return True
+        if low in ("false", "0", "no", "pending", "unchecked", ""):
+            return False
+    return None
+
+
 @app.after_request
 def apply_security_headers(response):
     response.headers["X-Content-Type-Options"] = "nosniff"
@@ -1393,6 +1407,19 @@ def organizer_update_profile():
             update_fields["upiId"] = upi_val
             update_fields["payoutUpi"] = upi_val
 
+        perm_raw = (
+            data.get("principalApproved")
+            if "principalApproved" in data
+            else (
+                data.get("principal_approved")
+                if "principal_approved" in data
+                else data.get("isPrincipalApproved")
+            )
+        )
+        parsed_perm = _parse_bool_flag(perm_raw)
+        if parsed_perm is not None:
+            update_fields["principalApproved"] = parsed_perm
+
         if not update_fields:
             return jsonify({"status": "error", "message": "No profile fields provided to update"}), 400
 
@@ -1406,6 +1433,7 @@ def organizer_update_profile():
             "message": "Updated",
             "upiId": sanitized.get("upiId", ""),
             "payoutUpi": sanitized.get("payoutUpi", ""),
+            "principalApproved": sanitized.get("principalApproved", False),
             "data": sanitized,
         }), 200
     except Exception as e:
