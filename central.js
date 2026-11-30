@@ -1,6 +1,7 @@
 const SERVER_URL = "https://nvmso-backend.onrender.com";
 const ADMIN_TOKEN_KEY = "nvmso_admin_token";
 const REF_SETTLED_STORAGE_KEY = "nvmso_settled_ref_base_map";
+const SEEN_CHAT_STORAGE_KEY = "nvmso_admin_seen_chat_map";
 
 let adminToken = sessionStorage.getItem(ADMIN_TOKEN_KEY) || "";
 let allStudentsCache = [];
@@ -10,13 +11,38 @@ let pendingPayoutsCache = [];
 let centralPortalConfig = {};
 let supportTicketsCache = [];
 let unreadOrgCounts = new Map();
-let readTicketLatestMsgKey = new Map();
+let readTicketLatestMsgKey = loadSeenChatMap();
 let activeTicketId = "";
 let targetOrgCodeForChat = "";
 let isChatActivatedByClick = false;
 let autoRefreshTimer = null;
 let pendingReexamStudentId = "";
 let pendingReexamTimeout = null;
+
+function loadSeenChatMap() {
+  const map = new Map();
+  try {
+    const raw = localStorage.getItem(SEEN_CHAT_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    if (parsed && typeof parsed === "object") {
+      Object.entries(parsed).forEach(([k, v]) => {
+        if (k && typeof v === "string") map.set(k, v);
+      });
+    }
+  } catch (_) {}
+  return map;
+}
+
+function saveSeenChatKey(ticketId, msgKey) {
+  const tid = String(ticketId || "").trim();
+  const key = String(msgKey || "").trim();
+  if (!tid || !key) return;
+  readTicketLatestMsgKey.set(tid, key);
+  try {
+    const obj = Object.fromEntries(readTicketLatestMsgKey.entries());
+    localStorage.setItem(SEEN_CHAT_STORAGE_KEY, JSON.stringify(obj));
+  } catch (_) {}
+}
 
 (function injectChatBlinkStyles() {
   if (document.getElementById("nvms-chat-blink-style")) return;
@@ -240,7 +266,7 @@ function clearOrgUnread(orgCode) {
     const tid = String(ticket.ticketId || ticket.id || "").trim();
     const lastKey = String(ticket.lastMessageId || ticket.lastMessage || ticket.updatedAt || "seen");
     if (tid) {
-      readTicketLatestMsgKey.set(tid, lastKey);
+      saveSeenChatKey(tid, lastKey);
     }
   }
   return setOrgUnreadCount(code, 0);
@@ -915,6 +941,14 @@ function isIncomingCoordinatorMsg(msg) {
   return true;
 }
 
+function buildMessageKey(msg, idx = 0) {
+  return String(
+    msg?.id ||
+    msg?._id ||
+    `${idx}_${msg?.timestamp || msg?.createdAt || ""}_${msg?.text || msg?.message || ""}`
+  );
+}
+
 async function inspectTicketsForUnread(tickets) {
   let anyChanged = false;
 
@@ -936,31 +970,31 @@ async function inspectTicketsForUnread(tickets) {
       if (!res.ok) continue;
       const data = await res.json().catch(() => null);
       const msgs = Array.isArray(data?.messages) ? data.messages : [];
-      if (!msgs.length) continue;
+      if (!msgs.length) {
+        if (setOrgUnreadCount(orgCode, 0)) anyChanged = true;
+        continue;
+      }
 
-      const lastMsg = msgs[msgs.length - 1];
-      const latestKey = String(
-        lastMsg?.id ||
-        lastMsg?._id ||
-        `${msgs.length}_${lastMsg?.timestamp || lastMsg?.createdAt || ""}_${lastMsg?.text || lastMsg?.message || ""}`
-      );
+      const lastIdx = msgs.length - 1;
+      const lastMsg = msgs[lastIdx];
+      const latestKey = buildMessageKey(lastMsg, lastIdx);
       const seenKey = readTicketLatestMsgKey.get(tid) || "";
 
-      if (isIncomingCoordinatorMsg(lastMsg) && latestKey && latestKey !== seenKey) {
+      if (!isIncomingCoordinatorMsg(lastMsg)) {
+        saveSeenChatKey(tid, latestKey);
+        if (setOrgUnreadCount(orgCode, 0)) anyChanged = true;
+      } else if (latestKey === seenKey) {
+        if (setOrgUnreadCount(orgCode, 0)) anyChanged = true;
+      } else {
         let trailingIncoming = 0;
-        for (let i = msgs.length - 1; i >= 0; i--) {
-          if (isIncomingCoordinatorMsg(msgs[i])) {
-            trailingIncoming += 1;
-          } else {
+        for (let i = lastIdx; i >= 0; i--) {
+          const k = buildMessageKey(msgs[i], i);
+          if (k === seenKey || !isIncomingCoordinatorMsg(msgs[i])) {
             break;
           }
+          trailingIncoming += 1;
         }
         if (setOrgUnreadCount(orgCode, Math.max(1, trailingIncoming))) {
-          anyChanged = true;
-        }
-      } else if (!isIncomingCoordinatorMsg(lastMsg)) {
-        readTicketLatestMsgKey.set(tid, latestKey);
-        if (setOrgUnreadCount(orgCode, 0)) {
           anyChanged = true;
         }
       }
@@ -975,29 +1009,6 @@ async function inspectTicketsForUnread(tickets) {
 function populateSupportTicketSelect(tickets) {
   const selectEl = document.getElementById("admin-chat-ticket-select");
   if (!selectEl) return;
-
-  let changedUnread = false;
-  tickets.forEach(t => {
-    const tid = String(t.ticketId || t.id || "").trim();
-    const orgCode = extractTicketOrgCode(t);
-    const hasUnreadFlag =
-      t.hasUnread === true ||
-      t.unread === true ||
-      Number(t.unreadCount || 0) > 0 ||
-      String(t.status || "").toLowerCase() === "open" ||
-      String(t.status || "").toLowerCase() === "pending";
-
-    if (orgCode && hasUnreadFlag && !(isChatActivatedByClick && tid === activeTicketId)) {
-      const count = Math.max(1, int(t.unreadCount) || getOrgUnreadCount(orgCode) || 1);
-      if (setOrgUnreadCount(orgCode, count)) {
-        changedUnread = true;
-      }
-    }
-  });
-
-  if (changedUnread) {
-    renderMergedOrganizersTable();
-  }
 
   let opts = `<option value="">Select School Support Ticket (${tickets.length})...</option>`;
   tickets.forEach(t => {
@@ -1161,13 +1172,9 @@ function fetchAdminTicketMessages(ticketId) {
         return;
       }
 
-      const lastMsg = msgs[msgs.length - 1];
-      const latestKey = String(
-        lastMsg?.id ||
-        lastMsg?._id ||
-        `${msgs.length}_${lastMsg?.timestamp || lastMsg?.createdAt || ""}_${lastMsg?.text || lastMsg?.message || ""}`
-      );
-      readTicketLatestMsgKey.set(ticketId, latestKey);
+      const lastIdx = msgs.length - 1;
+      const latestKey = buildMessageKey(msgs[lastIdx], lastIdx);
+      saveSeenChatKey(ticketId, latestKey);
 
       const ticketObj = supportTicketsCache.find(
         t => String(t.ticketId || t.id || "").trim() === ticketId
