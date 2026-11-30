@@ -77,6 +77,12 @@ function inferStreamFromSubject(classVal, subjectVal) {
   return "general";
 }
 
+function getQuestionMarks(q) {
+  const raw = q?.marks ?? q?.positiveMarks ?? q?.points ?? 1;
+  const num = parseFloat(raw);
+  return Number.isFinite(num) && num > 0 ? num : 1;
+}
+
 function syncQuestionLimitLabels() {
   const limit = Math.max(1, parseInt(configuredExamQuestionCount, 10) || 30);
   configuredExamQuestionCount = limit;
@@ -132,6 +138,8 @@ window.addNewQuestionToBank = async () => {
     document.getElementById("q-subject-select")?.value || "Mathematics"
   ).trim();
   const inferredStream = inferStreamFromSubject(selectedClass, selectedSubject);
+  const rawMarks = parseFloat(document.getElementById("q-positive-marks")?.value);
+  const cleanMarks = Number.isFinite(rawMarks) && rawMarks > 0 ? rawMarks : 1;
   const rawNeg = parseFloat(document.getElementById("q-negative-marking")?.value);
   const cleanNeg = Number.isFinite(rawNeg) && rawNeg > 0 ? rawNeg : 0;
 
@@ -141,6 +149,7 @@ window.addNewQuestionToBank = async () => {
     targetClass: selectedClass,
     subject: selectedSubject,
     stream: inferredStream,
+    marks: cleanMarks,
     negativeMarking: cleanNeg,
     questionText: qText,
     question: qText,
@@ -287,6 +296,8 @@ window.renderFilteredQuestionsPreview = function () {
     const safeJsId = escapeJsSingle(rawId);
     const qBody = q.questionText || q.question || "";
     const qAns = q.correctOption || q.answer || "A";
+    const qMarks = getQuestionMarks(q);
+    const qNeg = q.negativeMarking || 0;
     const optA = q.optionA ?? q.options?.A ?? "";
     const optB = q.optionB ?? q.options?.B ?? "";
     const optC = q.optionC ?? q.options?.C ?? "";
@@ -297,7 +308,8 @@ window.renderFilteredQuestionsPreview = function () {
         <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px; color:#38bdf8; margin-bottom:4px;">
           <strong>#${idx + 1} | ${escapeHtml(clsLabel)} — ${escapeHtml(subLabel)}</strong>
           <div>
-            <span style="color:#f87171; margin-right:10px;">Neg: -${escapeHtml(q.negativeMarking || 0)}</span>
+            <span style="color:#4ade80; font-weight:bold; margin-right:8px;">+${escapeHtml(qMarks)} Marks</span>
+            <span style="color:#f87171; margin-right:10px;">Neg: -${escapeHtml(qNeg)}</span>
             <span style="color:#facc15; font-weight:bold; margin-right:15px;">Correct: ${escapeHtml(qAns)}</span>
             <button type="button" onclick="deleteQuestion('${safeJsId}')" style="background:#dc2626; color:#fff; border:none; padding:3px 8px; font-size:10px; border-radius:4px; cursor:pointer; font-weight:bold;">🗑️ Delete</button>
           </div>
@@ -319,32 +331,59 @@ window.closePrintPreviewOverlay = function () {
   if (overlay) overlay.style.display = "none";
 };
 
-window.printExamQuestionPaper = function () {
-  const classFilterVal = document.getElementById("filter-q-class")?.value || "ALL";
-  const subjectFilterVal = document.getElementById("filter-q-subject")?.value || "ALL";
-  const filtered = getFilteredQuestionsList();
-  const limit = Math.max(1, parseInt(configuredExamQuestionCount, 10) || 30);
-  const paperQuestions = filtered.slice(0, limit);
+function buildWatermarkMarkup() {
+  const tiles = Array.from({ length: 12 }, () => `<div class="nvmso-watermark-word">NVMSO</div>`).join("");
+  return `<div class="nvmso-watermark-grid">${tiles}</div>`;
+}
 
-  if (!paperQuestions.length) {
-    alert("⚠️ No questions available to print for the selected class and subject.");
-    return;
-  }
+function buildOmrSheetMarkup(questionCount, classTitle, subjectTitle) {
+  const rows = Array.from({ length: questionCount }, (_, i) => `
+    <div class="omr-row">
+      <span>Q${i + 1}</span>
+      <span class="omr-bubbles">
+        <span class="omr-bubble">A</span>
+        <span class="omr-bubble">B</span>
+        <span class="omr-bubble">C</span>
+        <span class="omr-bubble">D</span>
+      </span>
+    </div>
+  `).join("");
+
+  return `
+    <div class="omr-box">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; border-bottom:1px solid #94a3b8; padding-bottom:6px;">
+        <strong style="font-size:13px;">OMR RESPONSE SHEET — ${escapeHtml(classTitle)} (${escapeHtml(subjectTitle)})</strong>
+        <span style="font-size:11px;">Darken only one circle (A / B / C / D) with blue/black ball pen</span>
+      </div>
+      <div class="omr-grid">${rows}</div>
+    </div>
+  `;
+}
+
+function buildSingleClassPaperBlock(classKey, subjectFilterVal, questionsForClass, limit) {
+  const paperQuestions = questionsForClass.slice(0, limit);
+  const totalMarks = paperQuestions.reduce((sum, q) => sum + getQuestionMarks(q), 0);
+  const classTitle = classKey ? `Class ${classKey}` : "General Class";
+  const subjectTitle = subjectFilterVal === "ALL" ? "All Subjects" : subjectFilterVal;
 
   const questionsHtml = paperQuestions
     .map((q, index) => {
       const qBody = q.questionText || q.question || "";
+      const qSub = q.subject || "General";
+      const qMarks = getQuestionMarks(q);
+      const qNeg = q.negativeMarking || 0;
       const optA = q.optionA ?? q.options?.A ?? "";
       const optB = q.optionB ?? q.options?.B ?? "";
       const optC = q.optionC ?? q.options?.C ?? "";
       const optD = q.optionD ?? q.options?.D ?? "";
 
       return `
-      <div style="margin-bottom: 14px; page-break-inside: avoid;">
-        <div style="font-weight: 700; margin-bottom: 4px;">
+      <div style="margin-bottom: 13px; page-break-inside: avoid; break-inside: avoid;">
+        <div style="font-weight: 700; margin-bottom: 4px; font-size: 13px;">
           Q${index + 1}. ${escapeHtml(qBody)}
+          <span style="font-size: 11px; font-weight: 600; color: #334155;">[${escapeHtml(qSub)} | +${escapeHtml(qMarks)}M${qNeg > 0 ? `, -${escapeHtml(qNeg)}M` : ""}]</span>
         </div>
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 4px 16px; padding-left: 14px; font-size: 13px;">
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 4px 16px; padding-left: 14px; font-size: 12.5px;">
           <div>(A) ${escapeHtml(optA)}</div>
           <div>(B) ${escapeHtml(optB)}</div>
           <div>(C) ${escapeHtml(optC)}</div>
@@ -355,22 +394,63 @@ window.printExamQuestionPaper = function () {
     })
     .join("");
 
-  const classText = classFilterVal === "ALL" ? "Classes 1–12" : `Class ${classFilterVal}`;
-  const subjectText = subjectFilterVal === "ALL" ? "All Subjects" : subjectFilterVal;
-
-  const paperMarkup = `
-    <div style="border-bottom: 2px solid #000; padding-bottom: 8px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: baseline;">
-      <div>
-        <h2 style="margin: 0; font-size: 18px;">Narmada Valley Maths &amp; Science Olympiad (NVMSO)</h2>
-        <div style="font-size: 12px;">${escapeHtml(classText)} | Subject: ${escapeHtml(subjectText)} | Questions: ${paperQuestions.length} (Limit: ${limit})</div>
-      </div>
-      <div style="font-size: 12px; text-align: right;">
-        Name: _______________________<br>
-        Roll No: _____________________
+  return `
+    <div class="class-paper-block nvmso-watermark-layer" style="border: 1px solid #cbd5e1; padding: 14px; border-radius: 6px; margin-bottom: 18px;">
+      ${buildWatermarkMarkup()}
+      <div class="nvmso-paper-content">
+        <div style="border-bottom: 2px solid #000; padding-bottom: 8px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px;">
+          <div>
+            <h2 style="margin: 0; font-size: 17px;">Narmada Valley Maths &amp; Science Olympiad (NVMSO)</h2>
+            <div style="font-size: 12px; margin-top: 2px;">
+              <strong>${escapeHtml(classTitle)}</strong> | Subject: <strong>${escapeHtml(subjectTitle)}</strong> | Questions: <strong>${paperQuestions.length}</strong> | Max Marks: <strong>${escapeHtml(totalMarks)}</strong>
+            </div>
+          </div>
+          <div style="font-size: 12px; text-align: right;">
+            Candidate Name: ___________________<br>
+            Roll No: _________________________
+          </div>
+        </div>
+        ${questionsHtml}
+        ${buildOmrSheetMarkup(paperQuestions.length, classTitle, subjectTitle)}
       </div>
     </div>
-    ${questionsHtml}
   `;
+}
+
+window.printExamQuestionPaper = function () {
+  const classFilterVal = String(document.getElementById("filter-q-class")?.value || "ALL").trim();
+  const subjectFilterVal = String(document.getElementById("filter-q-subject")?.value || "ALL").trim();
+  const filtered = getFilteredQuestionsList();
+  const limit = Math.max(1, parseInt(configuredExamQuestionCount, 10) || 30);
+
+  if (!filtered.length) {
+    alert("⚠️ No questions available to print for the selected class and subject.");
+    return;
+  }
+
+  let paperMarkup = "";
+
+  if (classFilterVal === "ALL") {
+    const groupedByClass = new Map();
+    filtered.forEach(q => {
+      const ck = normalizeClassKey(q) || "General";
+      if (!groupedByClass.has(ck)) groupedByClass.set(ck, []);
+      groupedByClass.get(ck).push(q);
+    });
+
+    const sortedClassKeys = Array.from(groupedByClass.keys()).sort((a, b) => {
+      const na = parseInt(a, 10);
+      const nb = parseInt(b, 10);
+      if (Number.isFinite(na) && Number.isFinite(nb)) return na - nb;
+      return String(a).localeCompare(String(b));
+    });
+
+    paperMarkup = sortedClassKeys
+      .map(ck => buildSingleClassPaperBlock(ck, subjectFilterVal, groupedByClass.get(ck) || [], limit))
+      .join("");
+  } else {
+    paperMarkup = buildSingleClassPaperBlock(classFilterVal, subjectFilterVal, filtered, limit);
+  }
 
   const sheetEl = document.getElementById("printable-paper-sheet");
   const overlayEl = document.getElementById("print-preview-overlay");
