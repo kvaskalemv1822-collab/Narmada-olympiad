@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>NVMSO - Question Bank &amp; Parameters Manager</title>
-  <link rel="stylesheet" href="central.css?v=25">
+  <link rel="stylesheet" href="central.css?v=26">
   <style>
     @media print {
       * {
@@ -28,20 +28,26 @@
         display: block !important;
         background: #ffffff !important;
         color: #000000 !important;
-        padding: 12px !important;
+        padding: 0 !important;
       }
-      .print-page-break {
+      .nvmso-single-page {
         page-break-after: always;
         break-after: page;
+        margin: 0 !important;
+        border: none !important;
+        border-radius: 0 !important;
+        box-sizing: border-box;
       }
-      .print-page-break:last-child {
+      .nvmso-single-page:last-child {
         page-break-after: auto;
         break-after: auto;
       }
     }
+
     #printable-paper-sheet {
       display: none;
     }
+
     #print-preview-overlay {
       display: none;
       position: fixed;
@@ -51,88 +57,88 @@
       padding: 20px;
       overflow-y: auto;
     }
-    .nvmso-sheet-page {
+
+    .nvmso-single-page {
       position: relative;
       overflow: hidden;
-      border: 1px solid #cbd5e1;
-      border-radius: 6px;
-      padding: 16px;
-      margin-bottom: 18px;
       background: #ffffff;
       color: #000000;
-      min-height: 250px;
+      padding: 18px 20px;
+      margin-bottom: 18px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      min-height: 920px;
+      box-sizing: border-box;
     }
-    .nvmso-single-watermark {
+
+    .nvmso-center-watermark {
       position: absolute;
       top: 50%;
       left: 50%;
       transform: translate(-50%, -50%) rotate(-32deg);
-      font-size: 120px;
+      font-size: 118px;
       font-weight: 900;
-      letter-spacing: 16px;
-      color: rgba(15, 23, 42, 0.075);
+      letter-spacing: 22px;
+      color: rgba(15, 23, 42, 0.085);
       pointer-events: none;
       z-index: 0;
       user-select: none;
       white-space: nowrap;
       line-height: 1;
     }
+
     .nvmso-page-content {
       position: relative;
       z-index: 1;
     }
-    .subject-section-heading {
-      margin: 14px 0 8px 0;
-      padding: 4px 8px;
-      background: #f1f5f9;
-      border-left: 4px solid #0f172a;
-      font-size: 13px;
-      font-weight: 800;
-      color: #0f172a;
-      page-break-after: avoid;
-      break-after: avoid;
-    }
+
     .omr-box {
       margin-top: 8px;
       border: 2px solid #111827;
       border-radius: 8px;
-      padding: 12px;
-      background: rgba(255, 255, 255, 0.94);
+      padding: 14px;
+      background: rgba(255, 255, 255, 0.92);
     }
+
     .omr-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-      gap: 7px 10px;
+      grid-template-columns: repeat(auto-fill, minmax(165px, 1fr));
+      gap: 8px 12px;
       margin-top: 12px;
     }
+
     .omr-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      border: 1px solid #cbd5e1;
-      border-radius: 4px;
+      border: 1px solid #94a3b8;
+      border-radius: 5px;
       padding: 5px 8px;
-      font-size: 11px;
+      font-size: 12px;
       font-weight: 700;
+      background: #ffffff;
     }
+
     .omr-bubbles {
       display: flex;
       gap: 5px;
     }
+
     .omr-bubble {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      width: 18px;
-      height: 18px;
+      width: 19px;
+      height: 19px;
       border-radius: 999px;
       border: 1.5px solid #111827;
-      font-size: 10px;
+      font-size: 10.5px;
       font-weight: 700;
       line-height: 1;
+      background: #ffffff;
     }
+
     .control-box input[type="text"],
-    .control-box input[type="search"],
     .control-box textarea,
     .control-box select {
       background: #020617;
@@ -143,6 +149,7 @@
       box-sizing: border-box;
       font-size: 13px;
     }
+
     .btn-primary {
       border: none;
       border-radius: 6px;
@@ -158,7 +165,7 @@
     <div>
       <h1 style="font-size: 22px; margin:0;">📚 Exam Question Bank &amp; Parameters Manager</h1>
       <div style="font-size: 12px; color: #94a3b8; margin-top:4px;">
-        Class 1–12 Cyclic Shuffled Sets (1=4, 2=5, 3=6), Separate OMR &amp; NVMSO Watermark | Limit: <strong id="exam-q-limit-badge" style="color:#38bdf8;">30</strong> Questions
+        Class-Wise Paper, Separate OMR (Class 3–12), 1=4 / 2=5 / 3=6 Shuffle &amp; NVMSO Watermark | Limit: <strong id="exam-q-limit-badge" style="color:#38bdf8;">30</strong> Questions
         <span id="server-sync-status" style="margin-left:8px; color:#facc15;"></span>
       </div>
     </div>
@@ -260,9 +267,7 @@
     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom: 12px;">
       <h3 style="color:#38bdf8; margin:0;">📋 Live Saved Questions Preview (<span id="total-q-count">0</span>)</h3>
       <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-        <input type="search" id="search-q-keyword" oninput="renderFilteredQuestionsPreview()" placeholder="Search question..." style="background:#020617; color:#fff; border:1px solid #475569; padding:6px 10px; border-radius:6px; font-size:12px; min-width:140px;">
-
-        <input type="text" id="print-coordinator-code" placeholder="Coordinator Code (e.g. NVMS101)" style="background:#020617; color:#facc15; border:1px solid #eab308; padding:6px 10px; border-radius:6px; font-size:12px; width:195px;">
+        <input type="text" id="coordinator-code-input" oninput="renderFilteredQuestionsPreview()" placeholder="Coordinator Code (e.g. NVMS101)" style="background:#020617; color:#fff; border:1px solid #38bdf8; padding:6px 10px; border-radius:6px; font-size:12px; min-width:190px; text-transform:uppercase;">
 
         <select id="filter-q-class" onchange="handleFilterClassChange()" style="background:#020617; color:#fff; border:1px solid #475569; padding:6px 10px; border-radius:6px; font-size:12px;">
           <option value="ALL">All Classes (1–12)</option>
@@ -282,8 +287,14 @@
 
         <select id="filter-q-subject" onchange="renderFilteredQuestionsPreview()" style="background:#020617; color:#fff; border:1px solid #475569; padding:6px 10px; border-radius:6px; font-size:12px;"></select>
 
+        <select id="print-set-count" title="Number of shuffled sets (1=4, 2=5, 3=6)" style="background:#020617; color:#fff; border:1px solid #facc15; padding:6px 10px; border-radius:6px; font-size:12px;">
+          <option value="1">1 Set (Student 1)</option>
+          <option value="3" selected>3 Sets (1=4, 2=5, 3=6)</option>
+          <option value="6">6 Sets (Students 1–6)</option>
+        </select>
+
         <button type="button" id="print-paper-btn" onclick="printExamQuestionPaper()" style="background:#10b981; color:#020617; border:none; padding:7px 12px; border-radius:6px; font-size:12px; font-weight:800; cursor:pointer;">
-          🖨️ Print Paper + Separate OMR (<span id="print-q-limit-label">30</span> Qs)
+          🖨️ Print Paper + OMR (<span id="print-q-limit-label">30</span> Qs)
         </button>
       </div>
     </div>
@@ -298,9 +309,9 @@
 
 <!-- PRINT PREVIEW OVERLAY -->
 <div id="print-preview-overlay">
-  <div style="max-width: 920px; margin: 0 auto; background: #ffffff; color: #000000; border-radius: 10px; padding: 20px; box-shadow: 0 20px 50px rgba(0,0,0,0.6);">
-    <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; border-bottom:1px solid #cbd5e1; padding-bottom:12px; margin-bottom:16px;">
-      <strong style="font-size:15px;">📄 Printable Class-Wise Question Paper &amp; Separate OMR Preview (Watermark: NVMSO)</strong>
+  <div style="max-width: 960px; margin: 0 auto; background: #e2e8f0; color: #000000; border-radius: 10px; padding: 20px; box-shadow: 0 20px 50px rgba(0,0,0,0.6);">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; background:#ffffff; border-radius:8px; padding:12px 16px; margin-bottom:16px;">
+      <strong style="font-size:14px;">📄 Print Preview — Separate OMR Page (Class 3–12), Subject Shuffle (1=4, 2=5, 3=6) &amp; NVMSO Watermark</strong>
       <div style="display:flex; gap:8px;">
         <button type="button" onclick="window.print()" style="background:#0f172a; color:#ffffff; border:none; padding:8px 14px; border-radius:6px; font-size:12px; font-weight:700; cursor:pointer;">🖨️ Print / Save PDF</button>
         <button type="button" onclick="closePrintPreviewOverlay()" style="background:#dc2626; color:#ffffff; border:none; padding:8px 14px; border-radius:6px; font-size:12px; font-weight:700; cursor:pointer;">✕ Close</button>
