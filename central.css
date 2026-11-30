@@ -117,7 +117,7 @@ button {
 }
 
 /* ==========================================================================
-   2. UPI PAY BUTTON, CHAT THREAD & BADGE ENHANCEMENTS
+   2. UPI PAY BUTTON, CHAT THREAD & ACTION NOTIFICATION ENHANCEMENTS
    ========================================================================== */
 table {
   width: 100%;
@@ -180,22 +180,18 @@ td a[href^="upi://pay"]:hover {
   animation: adminPulse 1.3s infinite ease-in-out;
 }
 
-.admin-unread-badge {
-  position: absolute;
-  top: -7px;
-  right: -7px;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 999px;
-  background: #25d366;
-  color: #020617;
-  font-size: 10px;
-  font-weight: 900;
+.action-msg-alert {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  border: 1.5px solid #0f172a;
+  gap: 4px;
+  background: #25d366;
+  color: #020617;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 900;
+  margin-bottom: 4px;
+  animation: adminPulse 1.1s infinite ease-in-out;
 }
 
 .admin-chat-thread {
