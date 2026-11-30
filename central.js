@@ -9,6 +9,8 @@ let pendingSettlementsCache = [];
 let pendingPayoutsCache = [];
 let centralPortalConfig = {};
 let supportTicketsCache = [];
+let seenIncomingTicketKeys = new Set();
+let unreadInboxCount = 0;
 let activeTicketId = "";
 let targetOrgCodeForChat = "";
 let isChatActivatedByClick = false;
@@ -52,6 +54,26 @@ function buildSafeUpiHref(upiId, payeeName, amount) {
   const safeName = String(payeeName || "Organizer").replace(/[^\w\s.-]/g, "").trim() || "Organizer";
   return `upi://pay?pa=${encodeURIComponent(cleanUpi)}&pn=${encodeURIComponent(safeName)}&am=${encodeURIComponent(String(amt))}&cu=INR`;
 }
+
+function updateAdminInboxBadge(count) {
+  unreadInboxCount = Math.max(0, Number(count) || 0);
+  const badge = document.getElementById("admin-inbox-badge");
+  if (!badge) return;
+  if (unreadInboxCount > 0) {
+    badge.textContent = String(unreadInboxCount);
+    badge.classList.remove("hidden");
+  } else {
+    badge.textContent = "0";
+    badge.classList.add("hidden");
+  }
+}
+
+window.scrollToSupportChatSection = function () {
+  updateAdminInboxBadge(0);
+  const sec = document.getElementById("support-chat-section");
+  if (sec) sec.scrollIntoView({ behavior: "smooth", block: "start" });
+  fetchAdminSupportTickets(false);
+};
 
 function getLocalRefSettledMap() {
   try {
@@ -428,11 +450,13 @@ function initializeCentralPanelData() {
 
         setupSmartSwitchesExclusiveRule();
         fetchAllCentralData();
+        fetchAdminSupportTickets(true);
 
         if (!autoRefreshTimer) {
           autoRefreshTimer = setInterval(() => {
             if (adminToken) {
               fetchAllCentralData();
+              fetchAdminSupportTickets(true);
             }
           }, 25000);
         }
@@ -483,6 +507,7 @@ window.saveGlobalConfig = async () => {
   const offlineFeeVal = Math.max(0, Number(document.getElementById("cfg-offline-fee")?.value ?? 120) || 0);
   const totalQuestionsVal = Math.min(300, Math.max(1, Number(document.getElementById("cfg-total-questions")?.value) || 30));
   const examDurationVal = Math.min(360, Math.max(1, Number(document.getElementById("cfg-exam-duration")?.value) || 30));
+  const resultDeclaredFlag = !!document.getElementById("cfg-result-allowed")?.checked;
 
   const payload = {
     onlineFee: onlineFeeVal,
@@ -494,7 +519,8 @@ window.saveGlobalConfig = async () => {
     adminUpiId: adminUpiEl ? (adminUpiEl.value.trim() || "narmada@upi") : "narmada@upi",
     isRegistrationOpen: !!document.getElementById("cfg-reg-active")?.checked,
     isExamActive: !!document.getElementById("cfg-exam-active")?.checked,
-    isResultDeclared: !!document.getElementById("cfg-result-allowed")?.checked,
+    isResultDeclared: resultDeclaredFlag,
+    resetPrincipalVerificationOnResult: resultDeclaredFlag,
     broadcastNotice: (document.getElementById("admin-broadcast-input")?.value || "").trim().slice(0, 500)
   };
 
@@ -514,7 +540,18 @@ window.saveGlobalConfig = async () => {
       if (!data) return;
       if (data && data.status === "success") {
         centralPortalConfig = { ...centralPortalConfig, ...payload };
-        alert("✅ Command Dispatched: Portal phases, question count, and paper time limit updated!");
+        if (resultDeclaredFlag) {
+          allOrganizersCache.forEach(org => {
+            const c = String(org.code || org.orgCode || "").trim().toUpperCase();
+            if (c) localStorage.setItem(`nvmso_org_perm_${c}`, "false");
+            org.principalApproved = false;
+          });
+        }
+        alert(
+          resultDeclaredFlag
+            ? "✅ Command Dispatched: Result declared & coordinator verification checkboxes reset!"
+            : "✅ Command Dispatched: Portal phases, question count, and paper time limit updated!"
+        );
         renderMergedOrganizersTable();
         renderNvmsCollectionLedger();
         loadSchoolRankings();
@@ -775,10 +812,43 @@ function renderNvmsCollectionLedger() {
     : "<tr><td colspan='5' style='text-align:center; color:#64748b; padding:15px;'>No verified collection recorded yet.</td></tr>";
 }
 
+function populateSupportTicketSelect(tickets) {
+  const selectEl = document.getElementById("admin-chat-ticket-select");
+  if (!selectEl) return;
+
+  let newIncomingCount = 0;
+  tickets.forEach(t => {
+    const tid = String(t.ticketId || t.id || "").trim();
+    const lastMsg = String(t.lastMessage || t.message || "").trim();
+    const key = `${tid}_${lastMsg}`;
+    if (tid && !seenIncomingTicketKeys.has(key)) {
+      seenIncomingTicketKeys.add(key);
+      if (tid !== activeTicketId) {
+        newIncomingCount += 1;
+      }
+    }
+  });
+
+  if (newIncomingCount > 0) {
+    updateAdminInboxBadge(unreadInboxCount + newIncomingCount);
+  }
+
+  let opts = `<option value="">Select School Support Ticket (${tickets.length})...</option>`;
+  tickets.forEach(t => {
+    const tid = String(t.ticketId || t.id || "").trim();
+    if (!tid) return;
+    const orgTag = t.orgCode ? `[${t.orgCode}] ` : "";
+    const label = `${orgTag}${t.senderName || tid}${t.lastMessage ? " - " + String(t.lastMessage).slice(0, 28) : ""}`;
+    opts += `<option value="${escapeHtml(tid)}">${escapeHtml(label)}</option>`;
+  });
+  selectEl.innerHTML = opts;
+}
+
 window.openOrganizerChat = function (orgCode) {
   const normalizedCode = String(orgCode || "").trim().toUpperCase();
   targetOrgCodeForChat = normalizedCode;
   isChatActivatedByClick = true;
+  updateAdminInboxBadge(0);
 
   const selectEl = document.getElementById("admin-chat-ticket-select");
   const bannerEl = document.getElementById("admin-chat-target-banner");
@@ -803,16 +873,7 @@ window.openOrganizerChat = function (orgCode) {
     .then(data => {
       if (!data || data.status !== "success") return;
       supportTicketsCache = Array.isArray(data.queries) ? data.queries : [];
-
-      let opts = `<option value="">Select School Support Ticket (${supportTicketsCache.length})...</option>`;
-      supportTicketsCache.forEach(t => {
-        const tid = String(t.ticketId || t.id || "").trim();
-        if (!tid) return;
-        const orgTag = t.orgCode ? `[${t.orgCode}] ` : "";
-        const label = `${orgTag}${t.senderName || tid}${t.lastMessage ? " - " + String(t.lastMessage).slice(0, 28) : ""}`;
-        opts += `<option value="${escapeHtml(tid)}">${escapeHtml(label)}</option>`;
-      });
-      if (selectEl) selectEl.innerHTML = opts;
+      populateSupportTicketSelect(supportTicketsCache);
 
       const matchedTicket = supportTicketsCache.find(t => {
         const tOrg = String(t.orgCode || "").trim().toUpperCase();
@@ -844,7 +905,7 @@ window.openOrganizerChat = function (orgCode) {
   }
 };
 
-window.fetchAdminSupportTickets = function () {
+window.fetchAdminSupportTickets = function (silentBackground = false) {
   if (!adminToken) return;
   const selectEl = document.getElementById("admin-chat-ticket-select");
   const msgBox = document.getElementById("admin-chat-messages");
@@ -864,24 +925,14 @@ window.fetchAdminSupportTickets = function () {
     .then(data => {
       if (!data || data.status !== "success") return;
       supportTicketsCache = Array.isArray(data.queries) ? data.queries : [];
-
-      let opts = `<option value="">Select School Support Ticket (${supportTicketsCache.length})...</option>`;
-      supportTicketsCache.forEach(t => {
-        const tid = String(t.ticketId || t.id || "").trim();
-        if (!tid) return;
-        const orgTag = t.orgCode ? `[${t.orgCode}] ` : "";
-        const label = `${orgTag}${t.senderName || tid}${t.lastMessage ? " - " + String(t.lastMessage).slice(0, 28) : ""}`;
-        opts += `<option value="${escapeHtml(tid)}">${escapeHtml(label)}</option>`;
-      });
-
-      selectEl.innerHTML = opts;
+      populateSupportTicketSelect(supportTicketsCache);
 
       if (isChatActivatedByClick && activeTicketId && [...selectEl.options].some(o => o.value === activeTicketId)) {
         selectEl.value = activeTicketId;
         fetchAdminTicketMessages(activeTicketId);
-      } else if (!isChatActivatedByClick) {
+      } else if (!silentBackground && !isChatActivatedByClick) {
         selectEl.value = "";
-        msgBox.innerHTML = `<p style="color:#64748b; font-size:12px; text-align:center;">Click 💬 Chat on an organizer row to activate chat.</p>`;
+        msgBox.innerHTML = `<p style="color:#64748b; font-size:12px; text-align:center;">Click 💬 Chat on an organizer row or pick a ticket above.</p>`;
       }
     })
     .catch(() => {});
@@ -932,12 +983,16 @@ function fetchAdminTicketMessages(ticketId) {
       msgBox.innerHTML = msgs
         .map(m => {
           const isAdmin = !!m.isAdmin;
-          const safeImg = isSafeMediaUrl(m.imageUrl);
+          const safeImg = isSafeMediaUrl(m.imageUrl || m.photo);
+          const timeText = m.timestamp || m.time || m.createdAt || "";
           return `
-            <div style="margin-bottom:8px; padding:8px 10px; border-radius:8px; background:${isAdmin ? "#1e3a8a" : "#0f172a"}; border:1px solid ${isAdmin ? "#3b82f6" : "#334155"};">
-              <div style="font-size:10px; color:#94a3b8; margin-bottom:2px;">${isAdmin ? "Central Admin" : escapeHtml(m.senderName || "Coordinator")}</div>
-              <div style="font-size:12px; color:#f8fafc;">${escapeHtml(m.text || "")}</div>
-              ${safeImg ? `<img src="${escapeHtml(safeImg)}" alt="Attachment" style="max-width:180px; border-radius:6px; margin-top:6px; display:block;">` : ""}
+            <div class="admin-msg-row ${isAdmin ? "outgoing" : "incoming"}">
+              <div style="font-size:10px; font-weight:700; color:${isAdmin ? "#c084fc" : "#38bdf8"}; margin-bottom:2px; padding:0 4px;">${isAdmin ? "Central Admin" : escapeHtml(m.senderName || m.sender || "Coordinator")}</div>
+              <div class="admin-msg-bubble">
+                ${escapeHtml(m.text || m.message || "")}
+                ${safeImg ? `<img src="${escapeHtml(safeImg)}" alt="Attachment" style="max-width:190px; border-radius:8px; margin-top:6px; display:block;">` : ""}
+              </div>
+              ${timeText ? `<div style="font-size:10px; color:#94a3b8; margin-top:2px; padding:0 4px;">${escapeHtml(String(timeText))}</div>` : ""}
             </div>
           `;
         })
@@ -947,10 +1002,12 @@ function fetchAdminTicketMessages(ticketId) {
     .catch(() => {});
 }
 
-window.sendAdminChatReply = function () {
+window.sendAdminChatReply = async function () {
   if (!adminToken) return;
   const selectEl = document.getElementById("admin-chat-ticket-select");
   const inputEl = document.getElementById("admin-chat-reply-input");
+  const sendBtn = document.getElementById("btn-send-admin-reply");
+  const feedbackEl = document.getElementById("admin-chat-feedback");
   const msg = inputEl ? inputEl.value.trim() : "";
   const tid =
     activeTicketId ||
@@ -958,39 +1015,83 @@ window.sendAdminChatReply = function () {
     (targetOrgCodeForChat ? `TICKET_${targetOrgCodeForChat}` : "");
 
   if (!tid || !msg) {
-    alert("⚠️ Click Chat on an organizer or select a ticket and type a message first.");
+    if (feedbackEl) {
+      feedbackEl.textContent = "⚠️ Select a ticket or click Chat on an organizer, and type a reply.";
+      feedbackEl.style.color = "#facc15";
+    }
     return;
   }
 
   isChatActivatedByClick = true;
+  if (sendBtn) {
+    sendBtn.disabled = true;
+    sendBtn.textContent = "Sending...";
+  }
+  if (feedbackEl) {
+    feedbackEl.textContent = "⏳ Delivering reply to coordinator...";
+    feedbackEl.style.color = "#38bdf8";
+  }
 
-  fetch(`${SERVER_URL}/api/admin/reply_query`, {
-    method: "POST",
-    headers: getAdminHeaders(true),
-    body: JSON.stringify({
-      ticketId: tid,
-      orgCode: targetOrgCodeForChat,
-      message: msg
-    })
-  })
-    .then(async res => {
+  const payload = {
+    ticketId: tid,
+    orgCode: targetOrgCodeForChat,
+    message: msg,
+    text: msg,
+    sender: "Central Admin",
+    senderRole: "admin"
+  };
+
+  const replyEndpoints = [
+    `${SERVER_URL}/api/admin/reply_query`,
+    `${SERVER_URL}/api/admin/chat/reply`,
+    `${SERVER_URL}/api/organizer/chat/send`
+  ];
+
+  let delivered = false;
+  let resultData = null;
+  let lastErr = "Failed to send reply.";
+
+  for (const url of replyEndpoints) {
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: getAdminHeaders(true),
+        body: JSON.stringify(payload)
+      });
       if (res.status === 401) {
         window.logoutAdminSession();
-        return null;
+        return;
       }
-      return res.json();
-    })
-    .then(data => {
-      if (!data) return;
-      if (data.status === "success") {
-        if (inputEl) inputEl.value = "";
-        activeTicketId = data.ticketId || tid;
-        fetchAdminTicketMessages(activeTicketId);
-      } else {
-        alert("❌ " + (data.message || "Failed to send reply."));
+      if (res.status === 404 || res.status === 405) continue;
+      const d = await res.json().catch(() => null);
+      if (res.ok && d && d.status === "success") {
+        delivered = true;
+        resultData = d;
+        break;
       }
-    })
-    .catch(() => alert("❌ Network error while sending reply."));
+      if (d?.message) lastErr = d.message;
+    } catch (_) {}
+  }
+
+  if (sendBtn) {
+    sendBtn.disabled = false;
+    sendBtn.textContent = "Send Reply";
+  }
+
+  if (delivered) {
+    if (inputEl) inputEl.value = "";
+    activeTicketId = resultData?.ticketId || tid;
+    if (feedbackEl) {
+      feedbackEl.textContent = "✅ Reply delivered.";
+      feedbackEl.style.color = "#4ade80";
+    }
+    fetchAdminTicketMessages(activeTicketId);
+  } else {
+    if (feedbackEl) {
+      feedbackEl.textContent = `❌ ${lastErr}`;
+      feedbackEl.style.color = "#f87171";
+    }
+  }
 };
 
 window.approveOrganizerSettlement = function (orgCode, requestId) {
