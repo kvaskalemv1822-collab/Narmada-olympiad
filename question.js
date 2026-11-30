@@ -18,7 +18,7 @@ function escapeJsSingle(str) {
     .replace(/\\/g, "\\\\")
     .replace(/'/g, "\\'")
     .replace(/"/g, "&quot;")
-    .replace(/\n/g, " ");
+    .replace(/\r?\n/g, " ");
 }
 
 function setSyncStatus(text, color = "#94a3b8") {
@@ -91,7 +91,7 @@ async function fetchConfiguredQuestionLimit() {
     const res = await fetchWithRetry(`${SERVER_URL}/api/portal/config`, {}, 1, 2000);
     const data = await res.json().catch(() => ({}));
     if (data && data.status === "success" && data.config) {
-      const cfgLimit = Number(data.config.totalQuestions || data.config.questionCount);
+      const cfgLimit = Number(data.config.totalQuestions || data.config.questionCount || data.config.maxQuestions);
       if (cfgLimit > 0) {
         configuredExamQuestionCount = cfgLimit;
         syncQuestionLimitLabels();
@@ -210,7 +210,7 @@ window.addNewQuestionToBank = async () => {
 };
 
 function normalizeClassKey(q) {
-  const raw = String(q.classGroup || q.classRange || q.targetClass || "").trim();
+  const raw = String(q.classGroup || q.classRange || q.targetClass || q.studentClass || q.class || "").trim();
   const digits = raw.replace(/\D/g, "");
   return digits || raw;
 }
