@@ -9,13 +9,42 @@ let pendingSettlementsCache = [];
 let pendingPayoutsCache = [];
 let centralPortalConfig = {};
 let supportTicketsCache = [];
-let unreadOrgCodes = new Set();
+let unreadOrgCounts = new Map();
+let readTicketLatestMsgKey = new Map();
 let activeTicketId = "";
 let targetOrgCodeForChat = "";
 let isChatActivatedByClick = false;
 let autoRefreshTimer = null;
 let pendingReexamStudentId = "";
 let pendingReexamTimeout = null;
+
+(function injectChatBlinkStyles() {
+  if (document.getElementById("nvms-chat-blink-style")) return;
+  const style = document.createElement("style");
+  style.id = "nvms-chat-blink-style";
+  style.textContent = `
+    @keyframes nvmsChatBlink {
+      0%, 100% {
+        background-color: #9333ea;
+        color: #ffffff;
+        box-shadow: 0 0 0 0 rgba(250, 204, 21, 0.9), 0 0 12px rgba(250, 204, 21, 0.85);
+        transform: scale(1);
+      }
+      50% {
+        background-color: #facc15;
+        color: #090d16;
+        box-shadow: 0 0 0 6px rgba(250, 204, 21, 0), 0 0 18px rgba(250, 204, 21, 1);
+        transform: scale(1.06);
+      }
+    }
+    .chat-btn-blink {
+      animation: nvmsChatBlink 0.9s infinite ease-in-out;
+      border: 1px solid #fef08a !important;
+      font-weight: 900 !important;
+    }
+  `;
+  document.head.appendChild(style);
+})();
 
 function int(val) {
   return Math.floor(Number(val) || 0);
@@ -182,6 +211,39 @@ function getOrganizerExamDate(org) {
   ).trim();
   const fromLocal = code ? String(localStorage.getItem(`nvmso_org_exam_date_${code}`) || "").trim() : "";
   return fromObj || fromLocal || "Not Set";
+}
+
+function getOrgUnreadCount(orgCode) {
+  const code = String(orgCode || "").trim().toUpperCase();
+  return code ? int(unreadOrgCounts.get(code)) : 0;
+}
+
+function setOrgUnreadCount(orgCode, count) {
+  const code = String(orgCode || "").trim().toUpperCase();
+  if (!code) return false;
+  const cleanCount = Math.max(0, int(count));
+  const prevCount = int(unreadOrgCounts.get(code));
+  if (cleanCount === prevCount) return false;
+  if (cleanCount > 0) {
+    unreadOrgCounts.set(code, cleanCount);
+  } else {
+    unreadOrgCounts.delete(code);
+  }
+  return true;
+}
+
+function clearOrgUnread(orgCode) {
+  const code = String(orgCode || "").trim().toUpperCase();
+  if (!code) return false;
+  const ticket = supportTicketsCache.find(t => extractTicketOrgCode(t) === code);
+  if (ticket) {
+    const tid = String(ticket.ticketId || ticket.id || "").trim();
+    const lastKey = String(ticket.lastMessageId || ticket.lastMessage || ticket.updatedAt || "seen");
+    if (tid) {
+      readTicketLatestMsgKey.set(tid, lastKey);
+    }
+  }
+  return setOrgUnreadCount(code, 0);
 }
 
 function computeOrganizerMetrics(org, onlineFeeConfig, offlineFeeConfig) {
@@ -460,7 +522,7 @@ function initializeCentralPanelData() {
               fetchAllCentralData();
               fetchAdminSupportTickets(true);
             }
-          }, 25000);
+          }, 12000);
         }
       }
     })
@@ -629,7 +691,8 @@ function renderMergedOrganizersTable() {
     const m = computeOrganizerMetrics(org, onlineFeeConfig, offlineFeeConfig);
     const code = m.code;
     const examDateStr = getOrganizerExamDate(org);
-    const hasUnreadMsg = unreadOrgCodes.has(code);
+    const unreadCount = getOrgUnreadCount(code);
+    const hasUnreadMsg = unreadCount > 0;
     const principalOk = isPrincipalApproved(org);
 
     const codeClass = principalOk ? "org-code-approved" : "org-code-unapproved";
@@ -663,9 +726,6 @@ function renderMergedOrganizersTable() {
     }
 
     const actionParts = [];
-    if (hasUnreadMsg) {
-      actionParts.push(`<span class="action-msg-alert">🔔 NEW MSG</span>`);
-    }
     if (sett) {
       actionParts.push(
         `<button type="button" onclick="approveOrganizerSettlement('${escapeJsSingle(code)}', '${escapeJsSingle(sett.id)}')" style="background:#10b981; color:#fff; border:none; padding:4px 8px; font-size:10px; border-radius:4px; font-weight:bold; cursor:pointer; margin-bottom:3px;">Verify UTR</button>`
@@ -682,8 +742,13 @@ function renderMergedOrganizersTable() {
       );
     }
 
+    const chatLabel = hasUnreadMsg ? `💬 Chat (${unreadCount})` : "💬 Chat";
+    const chatBlinkClass = hasUnreadMsg ? "chat-btn-blink" : "";
+    const chatDefaultBg = hasUnreadMsg ? "#facc15" : "#7e22ce";
+    const chatDefaultColor = hasUnreadMsg ? "#090d16" : "#fff";
+
     actionParts.push(
-      `<button type="button" onclick="openOrganizerChat('${escapeJsSingle(code)}')" style="background:#7e22ce; color:#fff; border:none; padding:4px 8px; font-size:10px; border-radius:4px; font-weight:bold; cursor:pointer;">💬 Chat</button>`
+      `<button type="button" class="${chatBlinkClass}" onclick="openOrganizerChat('${escapeJsSingle(code)}')" style="background:${chatDefaultBg}; color:${chatDefaultColor}; border:none; padding:4px 8px; font-size:10px; border-radius:4px; font-weight:bold; cursor:pointer;">${escapeHtml(chatLabel)}</button>`
     );
 
     const actionCell = actionParts.join("<br>");
@@ -839,6 +904,74 @@ function extractTicketOrgCode(ticket) {
   return "";
 }
 
+function isIncomingCoordinatorMsg(msg) {
+  if (typeof msg?.isAdmin === "boolean") {
+    return !msg.isAdmin;
+  }
+  const role = String(msg?.senderRole || msg?.role || msg?.from || "").trim().toLowerCase();
+  if (role.includes("admin") || role.includes("central") || role.includes("nvms")) {
+    return false;
+  }
+  return true;
+}
+
+async function inspectTicketsForUnread(tickets) {
+  let anyChanged = false;
+
+  for (const t of tickets) {
+    const tid = String(t.ticketId || t.id || "").trim();
+    const orgCode = extractTicketOrgCode(t);
+    if (!tid || !orgCode) continue;
+
+    if (isChatActivatedByClick && tid === activeTicketId) {
+      if (clearOrgUnread(orgCode)) anyChanged = true;
+      continue;
+    }
+
+    try {
+      const res = await fetch(`${SERVER_URL}/api/admin/query_messages?ticketId=${encodeURIComponent(tid)}`, {
+        method: "GET",
+        headers: getAdminHeaders(false)
+      });
+      if (!res.ok) continue;
+      const data = await res.json().catch(() => null);
+      const msgs = Array.isArray(data?.messages) ? data.messages : [];
+      if (!msgs.length) continue;
+
+      const lastMsg = msgs[msgs.length - 1];
+      const latestKey = String(
+        lastMsg?.id ||
+        lastMsg?._id ||
+        `${msgs.length}_${lastMsg?.timestamp || lastMsg?.createdAt || ""}_${lastMsg?.text || lastMsg?.message || ""}`
+      );
+      const seenKey = readTicketLatestMsgKey.get(tid) || "";
+
+      if (isIncomingCoordinatorMsg(lastMsg) && latestKey && latestKey !== seenKey) {
+        let trailingIncoming = 0;
+        for (let i = msgs.length - 1; i >= 0; i--) {
+          if (isIncomingCoordinatorMsg(msgs[i])) {
+            trailingIncoming += 1;
+          } else {
+            break;
+          }
+        }
+        if (setOrgUnreadCount(orgCode, Math.max(1, trailingIncoming))) {
+          anyChanged = true;
+        }
+      } else if (!isIncomingCoordinatorMsg(lastMsg)) {
+        readTicketLatestMsgKey.set(tid, latestKey);
+        if (setOrgUnreadCount(orgCode, 0)) {
+          anyChanged = true;
+        }
+      }
+    } catch (_) {}
+  }
+
+  if (anyChanged) {
+    renderMergedOrganizersTable();
+  }
+}
+
 function populateSupportTicketSelect(tickets) {
   const selectEl = document.getElementById("admin-chat-ticket-select");
   if (!selectEl) return;
@@ -854,9 +987,9 @@ function populateSupportTicketSelect(tickets) {
       String(t.status || "").toLowerCase() === "open" ||
       String(t.status || "").toLowerCase() === "pending";
 
-    if (orgCode && hasUnreadFlag && tid !== activeTicketId) {
-      if (!unreadOrgCodes.has(orgCode)) {
-        unreadOrgCodes.add(orgCode);
+    if (orgCode && hasUnreadFlag && !(isChatActivatedByClick && tid === activeTicketId)) {
+      const count = Math.max(1, int(t.unreadCount) || getOrgUnreadCount(orgCode) || 1);
+      if (setOrgUnreadCount(orgCode, count)) {
         changedUnread = true;
       }
     }
@@ -870,11 +1003,16 @@ function populateSupportTicketSelect(tickets) {
   tickets.forEach(t => {
     const tid = String(t.ticketId || t.id || "").trim();
     if (!tid) return;
-    const orgTag = t.orgCode ? `[${t.orgCode}] ` : "";
-    const label = `${orgTag}${t.senderName || tid}${t.lastMessage ? " - " + String(t.lastMessage).slice(0, 28) : ""}`;
+    const orgCode = extractTicketOrgCode(t);
+    const unread = getOrgUnreadCount(orgCode);
+    const orgTag = orgCode ? `[${orgCode}] ` : "";
+    const unreadTag = unread > 0 ? `🔔 (${unread} NEW) ` : "";
+    const label = `${unreadTag}${orgTag}${t.senderName || tid}${t.lastMessage ? " - " + String(t.lastMessage).slice(0, 28) : ""}`;
     opts += `<option value="${escapeHtml(tid)}">${escapeHtml(label)}</option>`;
   });
   selectEl.innerHTML = opts;
+
+  inspectTicketsForUnread(tickets);
 }
 
 window.openOrganizerChat = function (orgCode) {
@@ -882,8 +1020,7 @@ window.openOrganizerChat = function (orgCode) {
   targetOrgCodeForChat = normalizedCode;
   isChatActivatedByClick = true;
 
-  if (unreadOrgCodes.has(normalizedCode)) {
-    unreadOrgCodes.delete(normalizedCode);
+  if (clearOrgUnread(normalizedCode)) {
     renderMergedOrganizersTable();
   }
 
@@ -922,6 +1059,9 @@ window.openOrganizerChat = function (orgCode) {
         const tid = String(matchedTicket.ticketId || matchedTicket.id || "").trim();
         if (selectEl) selectEl.value = tid;
         activeTicketId = tid;
+        if (clearOrgUnread(normalizedCode)) {
+          renderMergedOrganizersTable();
+        }
         fetchAdminTicketMessages(tid);
       } else {
         activeTicketId = `TICKET_${normalizedCode}`;
@@ -987,8 +1127,7 @@ window.onAdminTicketChange = function () {
   const foundOrg = extractTicketOrgCode(found);
   if (foundOrg) {
     targetOrgCodeForChat = foundOrg;
-    if (unreadOrgCodes.has(foundOrg)) {
-      unreadOrgCodes.delete(foundOrg);
+    if (clearOrgUnread(foundOrg)) {
       renderMergedOrganizersTable();
     }
   }
@@ -1020,6 +1159,22 @@ function fetchAdminTicketMessages(ticketId) {
       if (!msgs.length) {
         msgBox.innerHTML = `<p style="color:#64748b; font-size:12px; text-align:center;">No messages in this thread yet.</p>`;
         return;
+      }
+
+      const lastMsg = msgs[msgs.length - 1];
+      const latestKey = String(
+        lastMsg?.id ||
+        lastMsg?._id ||
+        `${msgs.length}_${lastMsg?.timestamp || lastMsg?.createdAt || ""}_${lastMsg?.text || lastMsg?.message || ""}`
+      );
+      readTicketLatestMsgKey.set(ticketId, latestKey);
+
+      const ticketObj = supportTicketsCache.find(
+        t => String(t.ticketId || t.id || "").trim() === ticketId
+      );
+      const tOrg = extractTicketOrgCode(ticketObj) || targetOrgCodeForChat;
+      if (tOrg && setOrgUnreadCount(tOrg, 0)) {
+        renderMergedOrganizersTable();
       }
 
       msgBox.innerHTML = msgs
@@ -1123,6 +1278,9 @@ window.sendAdminChatReply = async function () {
   if (delivered) {
     if (inputEl) inputEl.value = "";
     activeTicketId = resultData?.ticketId || tid;
+    if (targetOrgCodeForChat && clearOrgUnread(targetOrgCodeForChat)) {
+      renderMergedOrganizersTable();
+    }
     if (feedbackEl) {
       feedbackEl.textContent = "✅ Reply delivered.";
       feedbackEl.style.color = "#4ade80";
