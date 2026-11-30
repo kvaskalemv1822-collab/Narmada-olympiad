@@ -111,12 +111,6 @@ document.addEventListener("DOMContentLoaded", () => {
     syncSubjectOptionsForClass("q-class-select", "q-subject-select", false);
     syncSubjectOptionsForClass("filter-q-class", "filter-q-subject", true);
   }
-  const searchInput = document.getElementById("search-q-keyword");
-  if (searchInput) {
-    searchInput.addEventListener("input", () => {
-      window.renderFilteredQuestionsPreview();
-    });
-  }
   syncQuestionLimitLabels();
   loadSavedQuestions();
 });
@@ -142,6 +136,9 @@ window.addNewQuestionToBank = async () => {
   const cleanMarks = Number.isFinite(rawMarks) && rawMarks > 0 ? rawMarks : 1;
   const rawNeg = parseFloat(document.getElementById("q-negative-marking")?.value);
   const cleanNeg = Number.isFinite(rawNeg) && rawNeg > 0 ? rawNeg : 0;
+  const coordCode = String(document.getElementById("coordinator-code-input")?.value || "")
+    .trim()
+    .toUpperCase();
 
   const payload = {
     classRange: selectedClass,
@@ -157,7 +154,8 @@ window.addNewQuestionToBank = async () => {
     optionB: optB,
     optionC: optC,
     optionD: optD,
-    correctOption: document.getElementById("q-correct-opt")?.value || "A"
+    correctOption: document.getElementById("q-correct-opt")?.value || "A",
+    ...(coordCode ? { orgCode: coordCode, schoolCode: coordCode, coordinatorCode: coordCode } : {})
   };
 
   const submitBtn =
@@ -236,16 +234,22 @@ function normalizeClassKey(q) {
   return digits || raw;
 }
 
+function getCoordinatorCodeFromQuestion(q) {
+  return String(q.orgCode || q.schoolCode || q.coordinatorCode || "")
+    .trim()
+    .toUpperCase();
+}
+
 function getFilteredQuestionsList() {
   const classFilterVal = String(document.getElementById("filter-q-class")?.value || "ALL").trim();
   const subjectFilterVal = String(document.getElementById("filter-q-subject")?.value || "ALL")
     .trim()
     .toLowerCase();
-  const keywordVal = String(document.getElementById("search-q-keyword")?.value || "")
+  const coordCodeVal = String(document.getElementById("coordinator-code-input")?.value || "")
     .trim()
-    .toLowerCase();
+    .toUpperCase();
 
-  return cachedQuestionsList.filter(q => {
+  const classAndSubjectFiltered = cachedQuestionsList.filter(q => {
     const qClassKey = normalizeClassKey(q);
     if (classFilterVal !== "ALL" && qClassKey !== classFilterVal) {
       return false;
@@ -256,23 +260,19 @@ function getFilteredQuestionsList() {
       return false;
     }
 
-    if (keywordVal) {
-      const body = String(q.questionText || q.question || "").toLowerCase();
-      const opts = [
-        q.optionA ?? q.options?.A ?? "",
-        q.optionB ?? q.options?.B ?? "",
-        q.optionC ?? q.options?.C ?? "",
-        q.optionD ?? q.options?.D ?? ""
-      ]
-        .join(" ")
-        .toLowerCase();
-      if (!body.includes(keywordVal) && !opts.includes(keywordVal) && !qSubject.includes(keywordVal)) {
-        return false;
-      }
-    }
-
     return true;
   });
+
+  if (coordCodeVal) {
+    const coordMatched = classAndSubjectFiltered.filter(
+      q => getCoordinatorCodeFromQuestion(q) === coordCodeVal
+    );
+    if (coordMatched.length > 0) {
+      return coordMatched;
+    }
+  }
+
+  return classAndSubjectFiltered;
 }
 
 window.renderFilteredQuestionsPreview = function () {
@@ -284,7 +284,7 @@ window.renderFilteredQuestionsPreview = function () {
   if (countEl) countEl.textContent = listToShow.length;
 
   if (!listToShow.length) {
-    container.innerHTML = `<p style="color: #64748b; font-size: 13px; text-align: center;">No questions found for this class/subject selection.</p>`;
+    container.innerHTML = `<p style="color: #64748b; font-size: 13px; text-align: center;">No questions found for this class/subject/coordinator selection.</p>`;
     return;
   }
 
@@ -292,6 +292,7 @@ window.renderFilteredQuestionsPreview = function () {
   listToShow.forEach((q, idx) => {
     const clsLabel = normalizeClassKey(q) ? `Class ${normalizeClassKey(q)}` : "N/A";
     const subLabel = q.subject || "General";
+    const qCoord = getCoordinatorCodeFromQuestion(q);
     const rawId = String(q.id || q.questionId || q._id || "");
     const safeJsId = escapeJsSingle(rawId);
     const qBody = q.questionText || q.question || "";
@@ -306,7 +307,7 @@ window.renderFilteredQuestionsPreview = function () {
     container.innerHTML += `
       <div style="background:#020617; border:1px solid #1e293b; padding:12px; border-radius:8px; margin-bottom:10px; font-size:12px; position:relative;">
         <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px; color:#38bdf8; margin-bottom:4px;">
-          <strong>#${idx + 1} | ${escapeHtml(clsLabel)} — ${escapeHtml(subLabel)}</strong>
+          <strong>#${idx + 1} | ${escapeHtml(clsLabel)} — ${escapeHtml(subLabel)}${qCoord ? ` [${escapeHtml(qCoord)}]` : ""}</strong>
           <div>
             <span style="color:#4ade80; font-weight:bold; margin-right:8px;">+${escapeHtml(qMarks)} Marks</span>
             <span style="color:#f87171; margin-right:10px;">Neg: -${escapeHtml(qNeg)}</span>
@@ -331,53 +332,66 @@ window.closePrintPreviewOverlay = function () {
   if (overlay) overlay.style.display = "none";
 };
 
-function buildSingleWatermarkMarkup() {
-  return `<div class="nvmso-single-watermark">NVMSO</div>`;
-}
+function getDeterministicShuffleOrder(length, setSlot, saltSeed) {
+  const indices = Array.from({ length }, (_, i) => i);
+  if (length <= 1) return indices;
 
-function deterministicSeedFromString(str) {
-  let hash = 2166136261;
-  const s = String(str || "");
-  for (let i = 0; i < s.length; i++) {
-    hash ^= s.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
+  let seed = (setSlot * 2654435761 + saltSeed * 977 + 131) >>> 0;
+  const nextRand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
+  for (let i = indices.length - 1; i > 0; i--) {
+    const j = Math.floor(nextRand() * (i + 1));
+    const tmp = indices[i];
+    indices[i] = indices[j];
+    indices[j] = tmp;
   }
-  return hash >>> 0;
+  return indices;
 }
 
-function seededShuffle(items, seedStr) {
-  const arr = [...items];
-  let state = deterministicSeedFromString(seedStr) || 123456789;
-  for (let i = arr.length - 1; i > 0; i--) {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    const j = state % (i + 1);
-    const tmp = arr[i];
-    arr[i] = arr[j];
-    arr[j] = tmp;
-  }
-  return arr;
-}
-
-function buildSubjectWiseShuffledPaper(questionsForClass, classKey, setCode, limit) {
+function buildSubjectContinuedShuffledQuestions(questionsForClass, subjectFilterVal, studentNumber, limit) {
+  const subjectOrderList = [];
   const groupedBySubject = new Map();
+
   questionsForClass.forEach(q => {
-    const sub = String(q.subject || "General").trim() || "General";
-    if (!groupedBySubject.has(sub)) groupedBySubject.set(sub, []);
-    groupedBySubject.get(sub).push(q);
+    const subName = String(q.subject || "General").trim() || "General";
+    if (!groupedBySubject.has(subName)) {
+      groupedBySubject.set(subName, []);
+      subjectOrderList.push(subName);
+    }
+    groupedBySubject.get(subName).push(q);
   });
 
+  if (subjectFilterVal !== "ALL") {
+    const targetLow = subjectFilterVal.toLowerCase();
+    const matched = subjectOrderList.filter(s => s.toLowerCase() === targetLow);
+    if (matched.length > 0) {
+      subjectOrderList.length = 0;
+      subjectOrderList.push(...matched);
+    }
+  }
+
+  const patternSlot = ((studentNumber - 1) % 3) + 1;
   const combined = [];
-  Array.from(groupedBySubject.entries()).forEach(([subName, subQuestions]) => {
-    const shuffledSubQs = seededShuffle(subQuestions, `${classKey}|${subName}|${setCode}`);
-    shuffledSubQs.forEach(q => {
-      combined.push({ ...q, _subjectGroup: subName });
+
+  subjectOrderList.forEach((subName, sIdx) => {
+    const subItems = groupedBySubject.get(subName) || [];
+    const order = getDeterministicShuffleOrder(subItems.length, patternSlot, sIdx + 1);
+    order.forEach(idx => {
+      combined.push(subItems[idx]);
     });
   });
 
   return combined.slice(0, limit);
 }
 
-function buildSeparateOmrPage(questionCount, classTitle, setLabel, coordinatorCode) {
+function buildSingleWatermarkMarkup() {
+  return `<div class="nvmso-center-watermark">NVMSO</div>`;
+}
+
+function buildSeparateOmrPageMarkup(questionCount, classTitle, subjectTitle, coordCode, studentNumber, patternSlot) {
   const rows = Array.from({ length: questionCount }, (_, i) => `
     <div class="omr-row">
       <span>Q${i + 1}</span>
@@ -390,19 +404,15 @@ function buildSeparateOmrPage(questionCount, classTitle, setLabel, coordinatorCo
     </div>
   `).join("");
 
-  const coordLine = coordinatorCode
-    ? `Coordinator Code: <strong>${escapeHtml(coordinatorCode)}</strong>`
-    : `Coordinator Code: _________________`;
-
   return `
-    <div class="nvmso-sheet-page print-page-break">
+    <div class="nvmso-single-page omr-sheet-page">
       ${buildSingleWatermarkMarkup()}
       <div class="nvmso-page-content">
-        <div style="border-bottom: 2px solid #000; padding-bottom: 8px; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px;">
+        <div style="border-bottom: 2px solid #000; padding-bottom: 8px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px;">
           <div>
-            <h2 style="margin: 0; font-size: 17px;">OMR SHEET — Narmada Valley Maths &amp; Science Olympiad (NVMSO)</h2>
-            <div style="font-size: 12px; margin-top: 2px;">
-              <strong>${escapeHtml(classTitle)}</strong> | <strong>${escapeHtml(setLabel)}</strong> | ${coordLine}
+            <h2 style="margin: 0; font-size: 17px;">OMR ANSWER SHEET — Narmada Valley Maths &amp; Science Olympiad (NVMSO)</h2>
+            <div style="font-size: 12px; margin-top: 3px;">
+              <strong>${escapeHtml(classTitle)}</strong> | Subject: <strong>${escapeHtml(subjectTitle)}</strong> | Set Slot: <strong>Set ${patternSlot} (Student #${studentNumber})</strong>${coordCode ? ` | Coordinator Code: <strong>${escapeHtml(coordCode)}</strong>` : ""}
             </div>
           </div>
           <div style="font-size: 12px; text-align: right;">
@@ -410,11 +420,10 @@ function buildSeparateOmrPage(questionCount, classTitle, setLabel, coordinatorCo
             Roll No: _________________________
           </div>
         </div>
+        <div style="font-size: 11.5px; margin-bottom: 10px; font-weight: 600;">
+          Instructions: Darken only ONE bubble (A, B, C, or D) completely with a blue or black ballpoint pen.
+        </div>
         <div class="omr-box">
-          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; border-bottom:1px solid #94a3b8; padding-bottom:6px;">
-            <strong style="font-size:12.5px;">OMR RESPONSE GRID (${questionCount} Questions)</strong>
-            <span style="font-size:11px;">Darken only one circle (A / B / C / D) with blue/black ball pen</span>
-          </div>
           <div class="omr-grid">${rows}</div>
         </div>
       </div>
@@ -422,21 +431,32 @@ function buildSeparateOmrPage(questionCount, classTitle, setLabel, coordinatorCo
   `;
 }
 
-function buildSingleSetPaperAndOmrPages(classKey, subjectFilterVal, questionsForClass, setCode, limit, coordinatorCode) {
-  const paperQuestions = buildSubjectWiseShuffledPaper(questionsForClass, classKey, setCode, limit);
+function isOmrAllowedForClass(classKey) {
+  const num = parseInt(classKey, 10);
+  if (Number.isFinite(num) && (num === 1 || num === 2)) {
+    return false;
+  }
+  return true;
+}
+
+function buildStudentSetPagesMarkup(classKey, subjectFilterVal, questionsForClass, limit, coordCode, studentNumber) {
+  const paperQuestions = buildSubjectContinuedShuffledQuestions(
+    questionsForClass,
+    subjectFilterVal,
+    studentNumber,
+    limit
+  );
+  if (!paperQuestions.length) return "";
+
+  const patternSlot = ((studentNumber - 1) % 3) + 1;
   const totalMarks = paperQuestions.reduce((sum, q) => sum + getQuestionMarks(q), 0);
   const classTitle = classKey ? `Class ${classKey}` : "General Class";
-  const subjectTitle = subjectFilterVal === "ALL" ? "All Subjects (Continuous)" : subjectFilterVal;
-  const setLabel = `Set ${setCode} (Students ${setCode === "A" ? "1, 4, 7..." : setCode === "B" ? "2, 5, 8..." : "3, 6, 9..."})`;
-  const coordLine = coordinatorCode
-    ? `Coordinator Code: <strong>${escapeHtml(coordinatorCode)}</strong>`
-    : `Coordinator Code: _________________`;
+  const subjectTitle = subjectFilterVal === "ALL" ? "Subject-Wise Paper" : subjectFilterVal;
 
-  let runningSubject = "";
   const questionsHtml = paperQuestions
     .map((q, index) => {
       const qBody = q.questionText || q.question || "";
-      const qSub = q._subjectGroup || q.subject || "General";
+      const qSub = q.subject || "General";
       const qMarks = getQuestionMarks(q);
       const qNeg = q.negativeMarking || 0;
       const optA = q.optionA ?? q.options?.A ?? "";
@@ -444,18 +464,11 @@ function buildSingleSetPaperAndOmrPages(classKey, subjectFilterVal, questionsFor
       const optC = q.optionC ?? q.options?.C ?? "";
       const optD = q.optionD ?? q.options?.D ?? "";
 
-      let subjectBanner = "";
-      if (qSub !== runningSubject) {
-        runningSubject = qSub;
-        subjectBanner = `<div class="subject-section-heading">Subject: ${escapeHtml(qSub)}</div>`;
-      }
-
       return `
-      ${subjectBanner}
-      <div style="margin-bottom: 12px; page-break-inside: avoid; break-inside: avoid;">
+      <div style="margin-bottom: 13px; page-break-inside: avoid; break-inside: avoid;">
         <div style="font-weight: 700; margin-bottom: 4px; font-size: 13px;">
           Q${index + 1}. ${escapeHtml(qBody)}
-          <span style="font-size: 11px; font-weight: 600; color: #334155;">[+${escapeHtml(qMarks)}M${qNeg > 0 ? `, -${escapeHtml(qNeg)}M` : ""}]</span>
+          <span style="font-size: 11px; font-weight: 600; color: #334155;">[${escapeHtml(qSub)} | +${escapeHtml(qMarks)}M${qNeg > 0 ? `, -${escapeHtml(qNeg)}M` : ""}]</span>
         </div>
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 4px 16px; padding-left: 14px; font-size: 12.5px;">
           <div>(A) ${escapeHtml(optA)}</div>
@@ -468,16 +481,15 @@ function buildSingleSetPaperAndOmrPages(classKey, subjectFilterVal, questionsFor
     })
     .join("");
 
-  const questionPaperPage = `
-    <div class="nvmso-sheet-page print-page-break">
+  const paperPageHtml = `
+    <div class="nvmso-single-page question-paper-page">
       ${buildSingleWatermarkMarkup()}
       <div class="nvmso-page-content">
-        <div style="border-bottom: 2px solid #000; padding-bottom: 8px; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px;">
+        <div style="border-bottom: 2px solid #000; padding-bottom: 8px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px;">
           <div>
-            <h2 style="margin: 0; font-size: 17px;">QUESTION PAPER — Narmada Valley Maths &amp; Science Olympiad (NVMSO)</h2>
-            <div style="font-size: 12px; margin-top: 2px;">
-              <strong>${escapeHtml(classTitle)}</strong> | <strong>${escapeHtml(setLabel)}</strong> | ${coordLine}<br>
-              Flow: <strong>${escapeHtml(subjectTitle)}</strong> | Questions: <strong>${paperQuestions.length}</strong> | Max Marks: <strong>${escapeHtml(totalMarks)}</strong>
+            <h2 style="margin: 0; font-size: 17px;">Narmada Valley Maths &amp; Science Olympiad (NVMSO)</h2>
+            <div style="font-size: 12px; margin-top: 3px;">
+              <strong>${escapeHtml(classTitle)}</strong> | Subject: <strong>${escapeHtml(subjectTitle)}</strong> | Set Slot: <strong>Set ${patternSlot} (Student #${studentNumber})</strong> | Questions: <strong>${paperQuestions.length}</strong> | Max Marks: <strong>${escapeHtml(totalMarks)}</strong>${coordCode ? ` | Coordinator Code: <strong>${escapeHtml(coordCode)}</strong>` : ""}
             </div>
           </div>
           <div style="font-size: 12px; text-align: right;">
@@ -490,28 +502,25 @@ function buildSingleSetPaperAndOmrPages(classKey, subjectFilterVal, questionsFor
     </div>
   `;
 
-  const separateOmrPage = buildSeparateOmrPage(paperQuestions.length, classTitle, setLabel, coordinatorCode);
-  return questionPaperPage + separateOmrPage;
-}
+  const omrPageHtml = isOmrAllowedForClass(classKey)
+    ? buildSeparateOmrPageMarkup(paperQuestions.length, classTitle, subjectTitle, coordCode, studentNumber, patternSlot)
+    : "";
 
-function buildClassCyclicSets(classKey, subjectFilterVal, questionsForClass, limit, coordinatorCode) {
-  const setCodes = ["A", "B", "C"];
-  return setCodes
-    .map(code => buildSingleSetPaperAndOmrPages(classKey, subjectFilterVal, questionsForClass, code, limit, coordinatorCode))
-    .join("");
+  return paperPageHtml + omrPageHtml;
 }
 
 window.printExamQuestionPaper = function () {
   const classFilterVal = String(document.getElementById("filter-q-class")?.value || "ALL").trim();
   const subjectFilterVal = String(document.getElementById("filter-q-subject")?.value || "ALL").trim();
-  const coordinatorCode = String(document.getElementById("print-coordinator-code")?.value || "")
+  const coordCode = String(document.getElementById("coordinator-code-input")?.value || "")
     .trim()
     .toUpperCase();
+  const setCount = Math.max(1, parseInt(document.getElementById("print-set-count")?.value || "3", 10) || 3);
   const filtered = getFilteredQuestionsList();
   const limit = Math.max(1, parseInt(configuredExamQuestionCount, 10) || 30);
 
   if (!filtered.length) {
-    alert("⚠️ No questions available to print for the selected class and subject.");
+    alert("⚠️ No questions available to print for the selected class, subject, or coordinator code.");
     return;
   }
 
@@ -533,10 +542,19 @@ window.printExamQuestionPaper = function () {
     });
 
     paperMarkup = sortedClassKeys
-      .map(ck => buildClassCyclicSets(ck, subjectFilterVal, groupedByClass.get(ck) || [], limit, coordinatorCode))
+      .map(ck => {
+        const clsQuestions = groupedByClass.get(ck) || [];
+        let block = "";
+        for (let st = 1; st <= setCount; st++) {
+          block += buildStudentSetPagesMarkup(ck, subjectFilterVal, clsQuestions, limit, coordCode, st);
+        }
+        return block;
+      })
       .join("");
   } else {
-    paperMarkup = buildClassCyclicSets(classFilterVal, subjectFilterVal, filtered, limit, coordinatorCode);
+    for (let st = 1; st <= setCount; st++) {
+      paperMarkup += buildStudentSetPagesMarkup(classFilterVal, subjectFilterVal, filtered, limit, coordCode, st);
+    }
   }
 
   const sheetEl = document.getElementById("printable-paper-sheet");
