@@ -247,10 +247,24 @@
   <!-- 4. SCHOOL-WISE STUDENT DETAILS LEDGER -->
   <div class="card-box" style="border: 1px solid #10b981;">
     <h3 style="color:#10b981; text-align:left; margin-bottom:12px;">📋 School-Wise Student Details Ledger &amp; Manual Score Entry</h3>
-    <div style="margin-bottom:15px;">
-      <select id="ledger-school-select" onchange="loadSchoolStudentLedger()" style="min-width: 250px; background:#020617; color:#fff; border:1px solid #475569; padding:8px; border-radius:6px;">
+    <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:15px;">
+      <select id="ledger-school-select" onchange="loadSchoolStudentLedger()" style="min-width: 240px; background:#020617; color:#fff; border:1px solid #475569; padding:9px 10px; border-radius:6px;">
         <option value="ALL">📋 All Schools Ledger</option>
       </select>
+      <input
+        type="text"
+        id="central-quick-search"
+        oninput="loadSchoolStudentLedger()"
+        placeholder="🔍 Quick Search by Roll Number or Organizer Code..."
+        style="flex:1; min-width:250px; background:#020617; color:#fff; border:1px solid #475569; padding:9px 12px; border-radius:6px;"
+      >
+      <button
+        type="button"
+        onclick="document.getElementById('central-quick-search').value=''; loadSchoolStudentLedger();"
+        style="background:#334155; color:#f8fafc; border:none; padding:9px 14px; border-radius:6px; font-size:12px; font-weight:700; cursor:pointer;"
+      >
+        ✖ Clear
+      </button>
     </div>
     <div style="overflow-x: auto;">
       <table style="width: 100%; border-collapse: collapse; text-align: left; font-size: 13px;">
@@ -294,6 +308,6 @@
   </div>
 </div>
 
-<script src="central.js?v=34"></script>
+<script src="central.js?v=35"></script>
 </body>
 </html>
