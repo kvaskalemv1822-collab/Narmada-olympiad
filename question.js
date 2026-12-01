@@ -18,7 +18,7 @@ function escapeJsSingle(str) {
     .replace(/\\/g, "\\\\")
     .replace(/'/g, "\\'")
     .replace(/"/g, "&quot;")
-    .replace(/\r?\n/g, " ");
+    .replace(/\n/g, " ");
 }
 
 function setSyncStatus(text, color = "#94a3b8") {
@@ -91,7 +91,7 @@ async function fetchConfiguredQuestionLimit() {
     const res = await fetchWithRetry(`${SERVER_URL}/api/portal/config`, {}, 1, 2000);
     const data = await res.json().catch(() => ({}));
     if (data && data.status === "success" && data.config) {
-      const cfgLimit = Number(data.config.totalQuestions || data.config.questionCount || data.config.maxQuestions);
+      const cfgLimit = Number(data.config.totalQuestions || data.config.questionCount);
       if (cfgLimit > 0) {
         configuredExamQuestionCount = cfgLimit;
         syncQuestionLimitLabels();
@@ -194,18 +194,6 @@ window.addNewQuestionToBank = async () => {
       if (dEl) dEl.value = "";
       if (qEl) qEl.focus();
 
-      const filterClsEl = document.getElementById("filter-q-class");
-      if (filterClsEl) {
-        filterClsEl.value = selectedClass;
-        if (typeof syncSubjectOptionsForClass === "function") {
-          syncSubjectOptionsForClass("filter-q-class", "filter-q-subject", true);
-        }
-      }
-      const filterSubEl = document.getElementById("filter-q-subject");
-      if (filterSubEl && Array.from(filterSubEl.options).some(o => o.value === selectedSubject)) {
-        filterSubEl.value = selectedSubject;
-      }
-
       await loadSavedQuestions();
     } else {
       alert("❌ Operation Terminated: " + (data?.message || "Failed to save question"));
@@ -222,7 +210,7 @@ window.addNewQuestionToBank = async () => {
 };
 
 function normalizeClassKey(q) {
-  const raw = String(q.classGroup || q.classRange || q.targetClass || q.studentClass || q.class || "").trim();
+  const raw = String(q.classGroup || q.classRange || q.targetClass || "").trim();
   const digits = raw.replace(/\D/g, "");
   return digits || raw;
 }
@@ -391,28 +379,11 @@ async function loadSavedQuestions() {
   setSyncStatus("Syncing...", "#facc15");
   await fetchConfiguredQuestionLimit();
   try {
-    const res = await fetchWithRetry(
-      `${SERVER_URL}/api/questions`,
-      {
-        method: "GET",
-        headers: getAdminHeaders(false)
-      },
-      2,
-      2500
-    );
+    const res = await fetchWithRetry(`${SERVER_URL}/api/questions`, {}, 2, 2500);
     const data = await res.json().catch(() => ({}));
-    if (res.status === 401) {
-      cachedQuestionsList = [];
-      setSyncStatus("Admin session expired", "#f87171");
-      const container = document.getElementById("saved-questions-container");
-      if (container) {
-        container.innerHTML = `<p style="color: #f87171; font-size: 13px; text-align: center;">🔒 Admin session required. Please login in Central Panel (central.html) first.</p>`;
-      }
-      return;
-    }
     if (data && data.status === "success" && Array.isArray(data.questions)) {
       cachedQuestionsList = data.questions;
-      setSyncStatus(`Connected (${cachedQuestionsList.length})`, "#4ade80");
+      setSyncStatus("Connected", "#4ade80");
     } else {
       cachedQuestionsList = [];
       setSyncStatus("Connected", "#4ade80");
