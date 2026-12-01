@@ -9,6 +9,36 @@ let lastSeenChatMessageKey = "";
 let unreadSupportCount = 0;
 let userPrincipalOverride = null; // null | true | false
 
+function getPrincipalManualStorageKey(codeKey = getOrgCodeUpper()) {
+  const k = String(codeKey || "").trim().toUpperCase();
+  return k ? `nvmso_org_principal_manual_${k}` : "";
+}
+
+function getManualPrincipalOverride(codeKey = getOrgCodeUpper()) {
+  if (userPrincipalOverride !== null) return !!userPrincipalOverride;
+  const key = getPrincipalManualStorageKey(codeKey);
+  if (!key) return null;
+  const raw = localStorage.getItem(key);
+  if (raw === "true") return true;
+  if (raw === "false") return false;
+  return null;
+}
+
+function setManualPrincipalOverride(val, codeKey = getOrgCodeUpper()) {
+  const key = getPrincipalManualStorageKey(codeKey);
+  if (val === null || val === undefined) {
+    userPrincipalOverride = null;
+    if (key) localStorage.removeItem(key);
+    return;
+  }
+  const boolVal = !!val;
+  userPrincipalOverride = boolVal;
+  if (key) {
+    localStorage.setItem(key, String(boolVal));
+    localStorage.setItem(`nvmso_org_principal_${String(codeKey).trim().toUpperCase()}`, String(boolVal));
+  }
+}
+
 function escapeHtml(str) {
   return String(str ?? "")
     .replace(/&/g, "&amp;")
@@ -191,8 +221,8 @@ function syncUpiInputs(upiVal, forceOverwrite = false) {
 }
 
 function syncPrincipalUi(approved) {
-  const effectiveFlag =
-    userPrincipalOverride !== null ? !!userPrincipalOverride : !!approved;
+  const manualOverride = getManualPrincipalOverride();
+  const effectiveFlag = manualOverride !== null ? !!manualOverride : !!approved;
   const permChk = document.getElementById("principal-perm-checkbox");
   const statusBadge = document.getElementById("principal-verification-status");
 
@@ -340,9 +370,11 @@ function mergeServerOrgProfile(serverOrg, fallbackCode) {
       serverOrg.principalVerified !== undefined ||
       serverOrg.principal_verified !== undefined);
 
+  const manualOverride = getManualPrincipalOverride(codeKey);
+
   let resolvedPrincipal = false;
-  if (userPrincipalOverride !== null) {
-    resolvedPrincipal = !!userPrincipalOverride;
+  if (manualOverride !== null) {
+    resolvedPrincipal = !!manualOverride;
   } else if (hasServerPrincipal) {
     resolvedPrincipal = parseBoolFlag(
       serverOrg.principalApproved ??
@@ -539,6 +571,7 @@ document.addEventListener("DOMContentLoaded", () => {
   if (savedOrgCode) {
     const codeInput = document.getElementById("org-code-input");
     if (codeInput) codeInput.value = savedOrgCode;
+    userPrincipalOverride = getManualPrincipalOverride(savedOrgCode);
   }
 
   if (savedOrgCode && orgToken) {
@@ -680,7 +713,7 @@ window.verifyOrgLogin = async () => {
       if (orgToken) {
         sessionStorage.setItem(ORG_TOKEN_KEY, orgToken);
       }
-      userPrincipalOverride = null;
+      userPrincipalOverride = getManualPrincipalOverride(code);
       currentOrg = mergeServerOrgProfile(d, code);
       localStorage.setItem("nvmso_org_code", code);
       localStorage.removeItem("nvmso_org_pass");
@@ -789,6 +822,8 @@ function loadDashboardView() {
   updateChatSupportBlinkState();
 
   const orgCodeKey = getOrgCodeUpper();
+  userPrincipalOverride = getManualPrincipalOverride(orgCodeKey);
+
   const schoolNameEl = document.getElementById("display-school-name");
   const orgCodeEl = document.getElementById("display-org-code");
   const modeSelect = document.getElementById("org-exam-mode-select");
@@ -831,11 +866,12 @@ function saveOrganizerProfileChanges(overrides = {}, onSuccess = null, onError =
       : document.getElementById("org-exam-mode-select")?.value,
     currentOrg.examMode
   );
+  const manualOverride = getManualPrincipalOverride(orgCodeKey);
   const principalFlag =
     overrides.principalApproved !== undefined
       ? !!overrides.principalApproved
-      : userPrincipalOverride !== null
-      ? !!userPrincipalOverride
+      : manualOverride !== null
+      ? !!manualOverride
       : !!currentOrg.principalApproved;
   const examDateVal =
     overrides.examDate !== undefined ? toIsoDateOnly(overrides.examDate) : toIsoDateOnly(currentOrg.examDate);
@@ -874,6 +910,7 @@ function saveOrganizerProfileChanges(overrides = {}, onSuccess = null, onError =
           ? normalizeMode(respData.examMode ?? respData.exam_mode ?? respData.mode, cleanMode)
           : cleanMode;
 
+        const currentManual = getManualPrincipalOverride(orgCodeKey);
         const hasRespPrincipal =
           respData.principalApproved !== undefined ||
           respData.principal_approved !== undefined ||
@@ -881,8 +918,8 @@ function saveOrganizerProfileChanges(overrides = {}, onSuccess = null, onError =
           respData.principal_verified !== undefined;
 
         const confirmedPrincipal =
-          userPrincipalOverride !== null
-            ? !!userPrincipalOverride
+          currentManual !== null
+            ? !!currentManual
             : hasRespPrincipal
             ? parseBoolFlag(
                 respData.principalApproved ??
@@ -1016,15 +1053,12 @@ window.togglePrincipalPermission = function (isChecked) {
   }
 
   const orgCodeKey = getOrgCodeUpper();
-  const prevOverride = userPrincipalOverride;
+  const prevOverride = getManualPrincipalOverride(orgCodeKey);
   const prevState = !!currentOrg.principalApproved;
   const nextState = !!isChecked;
 
-  userPrincipalOverride = nextState;
+  setManualPrincipalOverride(nextState, orgCodeKey);
   currentOrg.principalApproved = nextState;
-  if (orgCodeKey) {
-    localStorage.setItem(`nvmso_org_principal_${orgCodeKey}`, String(nextState));
-  }
   syncPrincipalUi(nextState);
 
   saveOrganizerProfileChanges(
@@ -1032,14 +1066,9 @@ window.togglePrincipalPermission = function (isChecked) {
     () => {
       syncPrincipalUi(!!currentOrg.principalApproved);
     },
-    errMsg => {
-      userPrincipalOverride = prevOverride;
-      currentOrg.principalApproved = prevState;
-      if (orgCodeKey) {
-        localStorage.setItem(`nvmso_org_principal_${orgCodeKey}`, String(prevState));
-      }
-      syncPrincipalUi(prevState);
-      alert("⚠️ Principal verification save failed: " + errMsg);
+    () => {
+      // Keep user's explicit uncheck/check locked locally even if backend returns error
+      syncPrincipalUi(nextState);
     }
   );
 };
