@@ -10,6 +10,12 @@ let latestStudentsCache = [];
 let seenIncomingChatIds = new Set();
 let unreadChatCount = 0;
 let latestLoadedMessages = [];
+let isHandlingUnauthorized = false;
+
+function isSafeUpiId(upi) {
+  const clean = String(upi || "").trim();
+  return /^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9.-]{2,}$/.test(clean);
+}
 
 function getOrgSeenChatMap() {
   try {
@@ -117,7 +123,7 @@ function isSafeMediaUrl(url) {
 function buildSafeUpiHref(upiId, payeeName, amount) {
   const cleanUpi = String(upiId || "").trim();
   const amt = Number(amount) || 0;
-  if (!cleanUpi || !cleanUpi.includes("@") || amt <= 0) return "";
+  if (!isSafeUpiId(cleanUpi) || amt <= 0) return "";
   const safeName = String(payeeName || "NVMSO Central Admin").replace(/[^\w\s.-]/g, "").trim() || "NVMSO Central Admin";
   return `upi://pay?pa=${encodeURIComponent(cleanUpi)}&pn=${encodeURIComponent(safeName)}&am=${encodeURIComponent(String(amt))}&cu=INR`;
 }
@@ -573,6 +579,10 @@ function mergeServerOrgProfile(serverOrg, fallbackCode) {
   const currentUpi = String(currentOrg?.upiId || currentOrg?.payoutUpi || "").trim();
   const resolvedUpi = serverUpi || currentUpi || localUpi;
 
+  const resolvedSchoolName = String(
+    serverOrg?.schoolName || currentOrg?.schoolName || "Associated School"
+  ).trim();
+
   const resolvedDate = String(
     serverOrg?.examDate || currentOrg?.examDate || localDate || ""
   ).trim();
@@ -598,6 +608,7 @@ function mergeServerOrgProfile(serverOrg, fallbackCode) {
   return {
     ...(currentOrg || {}),
     ...(serverOrg || {}),
+    schoolName: resolvedSchoolName,
     code: codeKey,
     orgCode: codeKey,
     examMode: resolvedMode,
@@ -609,6 +620,9 @@ function mergeServerOrgProfile(serverOrg, fallbackCode) {
 }
 
 function handleUnauthorizedSession() {
+  if (isHandlingUnauthorized) return;
+  isHandlingUnauthorized = true;
+
   if (autoRefreshTimer) {
     clearInterval(autoRefreshTimer);
     autoRefreshTimer = null;
@@ -707,9 +721,9 @@ function applyPortalFeeLabels() {
   const feeEl = document.getElementById("current-applicable-fee");
   if (feeEl) {
     if (activeMode === "offline") {
-      feeEl.textContent = offlineFee;
+      feeEl.textContent = `₹${offlineFee}`;
     } else if (activeMode === "online") {
-      feeEl.textContent = onlineFee;
+      feeEl.textContent = `₹${onlineFee}`;
     } else {
       feeEl.textContent = "Select Application Mode";
     }
@@ -830,7 +844,7 @@ window.handleForgotPassword = async () => {
     alert("⚠️ Please enter Organizer Code, Mobile Number, and 6-digit PIN.");
     return;
   }
-  if (pin.length !== 6 || isNaN(pin)) {
+  if (!/^\d{6}$/.test(pin)) {
     alert("❌ Security PIN must be strictly 6 digits!");
     return;
   }
@@ -874,7 +888,7 @@ window.handleOrganizerRegister = function () {
     alert("⚠️ Please accept Terms & Conditions.");
     return;
   }
-  if (pin.length !== 6 || isNaN(pin)) {
+  if (!/^\d{6}$/.test(pin)) {
     alert("❌ PIN must be strictly 6-digits!");
     return;
   }
@@ -1051,7 +1065,7 @@ window.saveOrganizerUpi = function () {
   const upiInput = document.getElementById("org-upi-input");
   const upiIdVal = (upiInput?.value || "").trim();
 
-  if (!upiIdVal || !upiIdVal.includes("@")) {
+  if (!isSafeUpiId(upiIdVal)) {
     alert("⚠️ Please enter a valid UPI ID (e.g. coordinator@upi).");
     upiInput?.focus();
     return;
@@ -1093,7 +1107,8 @@ window.saveOrganizerUpi = function () {
     .then(data => {
       if (!data) return;
       if (data && data.status === "success") {
-        const confirmedUpi = String(data.data?.upiId || data.data?.payoutUpi || upiIdVal).trim();
+        const rawReturnedUpi = String(data.data?.upiId || data.data?.payoutUpi || "").trim();
+        const confirmedUpi = isSafeUpiId(rawReturnedUpi) ? rawReturnedUpi : upiIdVal;
         persistUpiEverywhere(confirmedUpi, orgCodeKey);
         syncUpiInputs(confirmedUpi, true);
         alert(`✅ UPI ID (${confirmedUpi}) saved! Now you can submit payout requests.`);
@@ -1341,53 +1356,54 @@ function renderStudentRosterRows(studentsList) {
   const rowsToRender = resultDeclared ? arrangeStudentsByRank(studentsList) : studentsList;
   const orgMode = normalizeMode(currentOrg?.examMode, "");
 
-  container.innerHTML = "";
-  rowsToRender.forEach(s => {
-    const isApproved = s.paymentStatus === "Approved" || s.paymentVerified === true;
-    const utrInfo = s.utrNumber
-      ? `<br><code style="color:#facc15; font-size:11px;">UTR: ${escapeHtml(s.utrNumber)}</code>`
-      : "";
-
-    const rankBadge =
-      resultDeclared && s.rankNumber
-        ? `<span style="display:inline-block; background:#facc15; color:#090d16; font-size:10px; font-weight:900; padding:1px 6px; border-radius:4px; margin-right:6px;">#${s.rankNumber}</span>`
+  container.innerHTML = rowsToRender
+    .map(s => {
+      const isApproved = s.paymentStatus === "Approved" || s.paymentVerified === true;
+      const utrInfo = s.utrNumber
+        ? `<br><code style="color:#facc15; font-size:11px;">UTR: ${escapeHtml(s.utrNumber)}</code>`
         : "";
 
-    let marksDisplay = `<span style="color:#94a3b8; font-size:11px;">Exam Pending</span>`;
-    if (s.examCompleted || (s.score !== undefined && s.score !== null && s.score !== "")) {
-      const scoreVal = parseFloat(s.score) || 0;
-      const totalVal = getConfiguredTotalMarks(s);
-      const pctVal =
-        s.percentage !== undefined && s.percentage !== null && s.percentage !== ""
-          ? s.percentage
-          : totalVal > 0
-          ? ((scoreVal / totalVal) * 100).toFixed(2)
-          : 0;
-      marksDisplay = `<strong style="color:#4ade80;">${scoreVal}/${totalVal}</strong> <br><span style="color:#38bdf8; font-size:11px;">${escapeHtml(pctVal)}%</span>`;
-    }
+      const rankBadge =
+        resultDeclared && s.rankNumber
+          ? `<span style="display:inline-block; background:#facc15; color:#090d16; font-size:10px; font-weight:900; padding:1px 6px; border-radius:4px; margin-right:6px;">#${s.rankNumber}</span>`
+          : "";
 
-    const rawStId = String(s.studentId || s.id || "").trim();
-    const rowMode = normalizeMode(s.examMode, orgMode);
-    const modeLabel = rowMode ? rowMode.toUpperCase() : "Select Application Mode";
-    let actionCell = `<span style="color:#4ade80; font-weight:bold;">Approved</span>`;
-    if (!isApproved && String(s.paymentMode || "").toLowerCase() === "offline") {
-      actionCell = `<button type="button" onclick="approveStudentCashEntry('${escapeJsSingle(rawStId)}')" style="background:#10b981; color:#fff; padding:5px 10px; font-size:11px; border-radius:4px; border:none; cursor:pointer;">💸 Approve Cash</button>`;
-    } else if (!isApproved) {
-      actionCell = `<span style='color:#f59e0b; font-size:11px;'>Awaiting UTR</span>`;
-    }
+      let marksDisplay = `<span style="color:#94a3b8; font-size:11px;">Exam Pending</span>`;
+      if (s.examCompleted || (s.score !== undefined && s.score !== null && s.score !== "")) {
+        const scoreVal = parseFloat(s.score) || 0;
+        const totalVal = getConfiguredTotalMarks(s);
+        const pctVal =
+          s.percentage !== undefined && s.percentage !== null && s.percentage !== ""
+            ? s.percentage
+            : totalVal > 0
+            ? ((scoreVal / totalVal) * 100).toFixed(2)
+            : 0;
+        marksDisplay = `<strong style="color:#4ade80;">${scoreVal}/${totalVal}</strong> <br><span style="color:#38bdf8; font-size:11px;">${escapeHtml(pctVal)}%</span>`;
+      }
 
-    container.innerHTML += `
-      <tr style="border-bottom: 1px solid #1e293b;">
-        <td style="padding:10px;">${rankBadge}<strong>${escapeHtml(s.studentName)}${getSubjectBadge(s)}</strong></td>
-        <td style="padding:10px;"><code style="color:#38bdf8;">${escapeHtml(s.rollNumber)}</code></td>
-        <td style="padding:10px;">Class ${escapeHtml(s.studentClass)}</td>
-        <td style="padding:10px;"><span style="color:${rowMode === "offline" ? "#fbbf24" : rowMode === "online" ? "#38bdf8" : "#94a3b8"}; font-weight:700;">${escapeHtml(modeLabel)}</span></td>
-        <td style="padding:10px;">${marksDisplay}</td>
-        <td style="padding:10px;"><span style="color:${isApproved ? "#4ade80" : "#f59e0b"}; font-weight:bold;">${escapeHtml(s.paymentStatus || "Pending")}</span>${utrInfo}</td>
-        <td style="padding:10px;">${actionCell}</td>
-      </tr>
-    `;
-  });
+      const rawStId = String(s.studentId || s.id || "").trim();
+      const rowMode = normalizeMode(s.examMode, orgMode);
+      const modeLabel = rowMode ? rowMode.toUpperCase() : "Select Application Mode";
+      let actionCell = `<span style="color:#4ade80; font-weight:bold;">Approved</span>`;
+      if (!isApproved && String(s.paymentMode || "").toLowerCase() === "offline") {
+        actionCell = `<button type="button" onclick="approveStudentCashEntry('${escapeJsSingle(rawStId)}')" style="background:#10b981; color:#fff; padding:5px 10px; font-size:11px; border-radius:4px; border:none; cursor:pointer;">💸 Approve Cash</button>`;
+      } else if (!isApproved) {
+        actionCell = `<span style='color:#f59e0b; font-size:11px;'>Awaiting UTR</span>`;
+      }
+
+      return `
+        <tr style="border-bottom: 1px solid #1e293b;">
+          <td style="padding:10px;">${rankBadge}<strong>${escapeHtml(s.studentName)}${getSubjectBadge(s)}</strong></td>
+          <td style="padding:10px;"><code style="color:#38bdf8;">${escapeHtml(s.rollNumber)}</code></td>
+          <td style="padding:10px;">Class ${escapeHtml(s.studentClass)}</td>
+          <td style="padding:10px;"><span style="color:${rowMode === "offline" ? "#fbbf24" : rowMode === "online" ? "#38bdf8" : "#94a3b8"}; font-weight:700;">${escapeHtml(modeLabel)}</span></td>
+          <td style="padding:10px;">${marksDisplay}</td>
+          <td style="padding:10px;"><span style="color:${isApproved ? "#4ade80" : "#f59e0b"}; font-weight:bold;">${escapeHtml(s.paymentStatus || "Pending")}</span>${utrInfo}</td>
+          <td style="padding:10px;">${actionCell}</td>
+        </tr>
+      `;
+    })
+    .join("");
 }
 
 function fetchRegisteredStudentsList() {
@@ -1456,6 +1472,7 @@ function renderDynamicFinancialAction(netPayable, refComm, isSettled, adminUpi) 
   const savedUpi = getSavedUpi();
   if (netPayable > 0) {
     const upiHref = buildSafeUpiHref(adminUpi, "NVMSO Central Admin", netPayable);
+    actionContainer.dataset.mode = "payable";
     actionContainer.innerHTML = `
       <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px;">
         <div>
@@ -1465,22 +1482,39 @@ function renderDynamicFinancialAction(netPayable, refComm, isSettled, adminUpi) 
         ${upiHref ? `<a href="${upiHref}" style="background:#10b981; color:#fff; padding:10px 16px; border-radius:6px; text-decoration:none; font-size:12px; font-weight:700;">📲 Pay ₹${netPayable} via UPI</a>` : ""}
       </div>
     `;
-  } else {
-    actionContainer.innerHTML = `
-      <div style="display:flex; flex-wrap:wrap; align-items:flex-end; gap:12px;">
-        <div style="flex:1; min-width:240px;">
-          <label for="payout-upi-input" style="color:#c084fc;">Referral Commission Payout UPI ID (Edit for New UPI):</label>
-          <input type="text" id="payout-upi-input" value="${escapeHtml(savedUpi)}" placeholder="Enter new or registered UPI ID (e.g. name@okaxis)">
-          <small id="payout-active-upi-note" style="display:block; margin-top:4px; font-size:11px; color:${savedUpi ? "#4ade80" : "#94a3b8"};">${savedUpi ? `Active Saved UPI: ${escapeHtml(savedUpi)}` : "Active Saved UPI: Not set"}</small>
-        </div>
-        <div style="width:180px;">
-          <label for="payout-amount-input" style="color:#facc15;">Payout Amount (₹):</label>
-          <input type="number" id="payout-amount-input" min="1" step="1" placeholder="Amount">
-        </div>
-        <button type="button" id="btn-request-ref-payout" onclick="submitOrganizerPayoutRequest()" class="btn-primary" style="background:#c084fc; color:#020617; width:auto; padding:12px 18px; cursor:pointer;">💸 Request Referral Payout</button>
-      </div>
-    `;
+    return;
   }
+
+  const existingPayoutInput = document.getElementById("payout-upi-input");
+  const existingAmountInput = document.getElementById("payout-amount-input");
+
+  if (actionContainer.dataset.mode === "payout" && existingPayoutInput && existingAmountInput) {
+    if (document.activeElement !== existingPayoutInput && savedUpi && !existingPayoutInput.value.trim()) {
+      existingPayoutInput.value = savedUpi;
+    }
+    const activeNoteEl = document.getElementById("payout-active-upi-note");
+    if (activeNoteEl) {
+      activeNoteEl.textContent = savedUpi ? `Active Saved UPI: ${savedUpi}` : "Active Saved UPI: Not set";
+      activeNoteEl.style.color = savedUpi ? "#4ade80" : "#94a3b8";
+    }
+    return;
+  }
+
+  actionContainer.dataset.mode = "payout";
+  actionContainer.innerHTML = `
+    <div style="display:flex; flex-wrap:wrap; align-items:flex-end; gap:12px;">
+      <div style="flex:1; min-width:240px;">
+        <label for="payout-upi-input" style="color:#c084fc;">Referral Commission Payout UPI ID (Edit for New UPI):</label>
+        <input type="text" id="payout-upi-input" value="${escapeHtml(savedUpi)}" placeholder="Enter new or registered UPI ID (e.g. name@okaxis)">
+        <small id="payout-active-upi-note" style="display:block; margin-top:4px; font-size:11px; color:${savedUpi ? "#4ade80" : "#94a3b8"};">${savedUpi ? `Active Saved UPI: ${escapeHtml(savedUpi)}` : "Active Saved UPI: Not set"}</small>
+      </div>
+      <div style="width:180px;">
+        <label for="payout-amount-input" style="color:#facc15;">Payout Amount (₹):</label>
+        <input type="number" id="payout-amount-input" min="1" step="1" placeholder="Amount">
+      </div>
+      <button type="button" id="btn-request-ref-payout" onclick="submitOrganizerPayoutRequest()" class="btn-primary" style="background:#c084fc; color:#020617; width:auto; padding:12px 18px; cursor:pointer;">💸 Request Referral Payout</button>
+    </div>
+  `;
 }
 
 window.submitOrganizerPayoutRequest = function () {
@@ -1492,11 +1526,11 @@ window.submitOrganizerPayoutRequest = function () {
   const upiVal = (document.getElementById("payout-upi-input")?.value || getSavedUpi(orgCodeKey)).trim();
   const amtVal = Number(document.getElementById("payout-amount-input")?.value || 0);
 
-  if (!upiVal || !upiVal.includes("@")) {
+  if (!isSafeUpiId(upiVal)) {
     alert("⚠️ Please enter a valid UPI ID.");
     return;
   }
-  if (!amtVal || amtVal <= 0) {
+  if (!Number.isFinite(amtVal) || amtVal <= 0) {
     alert("⚠️ Please enter a valid payout amount.");
     return;
   }
@@ -1523,6 +1557,8 @@ window.submitOrganizerPayoutRequest = function () {
     .then(data => {
       if (!data) return;
       if (data.status === "success") {
+        const amtInputEl = document.getElementById("payout-amount-input");
+        if (amtInputEl) amtInputEl.value = "";
         alert(`✅ Payout request of ₹${amtVal} submitted to ${upiVal}.`);
       } else {
         alert("⚠️ " + (data?.message || "Could not submit payout request."));
