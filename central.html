@@ -13,6 +13,26 @@
     .nvms-logo-title span:nth-child(5) { color: #c084fc; }
     .hidden { display: none !important; }
 
+    @keyframes orgChatBlink {
+      0%, 100% {
+        box-shadow: 0 0 0 0 rgba(250, 204, 21, 0.85);
+        background-color: #dc2626;
+        color: #ffffff;
+        transform: scale(1);
+      }
+      50% {
+        box-shadow: 0 0 14px 4px rgba(250, 204, 21, 0.95);
+        background-color: #facc15;
+        color: #020617;
+        transform: scale(1.05);
+      }
+    }
+
+    .org-chat-blink {
+      animation: orgChatBlink 1s infinite ease-in-out !important;
+      border: 1px solid #fef08a !important;
+    }
+
     .modal-backdrop {
       position: fixed;
       top: 0;
@@ -24,6 +44,21 @@
       display: flex;
       align-items: center;
       justify-content: center;
+      padding: 16px;
+    }
+
+    @media print {
+      body * { visibility: hidden !important; }
+      #answer-key-modal, #answer-key-modal * { visibility: visible !important; }
+      #answer-key-modal {
+        position: static !important;
+        background: #ffffff !important;
+        color: #000000 !important;
+        width: 100% !important;
+        height: auto !important;
+        padding: 0 !important;
+      }
+      .no-print { display: none !important; }
     }
   </style>
 </head>
@@ -106,7 +141,7 @@
       </div>
     </div>
 
-    <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap:15px; margin-bottom:15px;">
+    <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap:15px; margin-bottom:15px;">
       <div>
         <label for="cfg-online-fee">Online Mode Fee (₹):</label>
         <input type="number" id="cfg-online-fee" value="100">
@@ -123,26 +158,21 @@
         <label for="cfg-exam-duration">⏱️ Paper Time Limit (Minutes):</label>
         <input type="number" id="cfg-exam-duration" min="5" max="300" value="30">
       </div>
-      <div>
-        <label>🕒 System Live Time Tracker:</label>
-        <div id="admin-live-clock" style="background: #020617; border: 1px solid #475569; padding: 12px; border-radius: 8px; color: #38bdf8; font-weight: bold; font-size: 14px; text-align: center;">Loading...</div>
-      </div>
     </div>
     <button type="button" onclick="saveGlobalConfig()" class="btn-primary" style="background:#10b981; width:auto; cursor:pointer;">💾 Save Master Parameters</button>
   </div>
 
   <!-- 1. ASSOCIATED SCHOOL ORGANIZERS, EXAM MODE & SETTLEMENTS -->
   <div class="card-box" style="border: 1px solid #38bdf8;">
-    <h3 style="color:#38bdf8; text-align:left; margin-bottom:12px;">🏫 Associated School Organizers, Exam Modes &amp; Settlement Manager</h3>
+    <h3 style="color:#38bdf8; text-align:left; margin-bottom:12px;">🏫 Associated School Organizers, Exam Modes, Exam Dates &amp; Settlement Manager</h3>
     <div style="overflow-x: auto;">
       <table style="width: 100%; border-collapse: collapse; text-align: left; font-size: 13px;">
         <thead>
           <tr style="border-bottom: 2px solid #334155; color: #94a3b8;">
-            <th style="padding:10px;">Org Code, School &amp; Mode</th>
+            <th style="padding:10px;">Org Code, School, Mode &amp; Exam Date</th>
             <th style="padding:10px;">Coordinator &amp; Payout UPI</th>
             <th style="padding:10px;">Reg (Online/Cash)</th>
-            <th style="padding:10px;">Direct Comm. (15%)</th>
-            <th style="padding:10px;">Referral Comm. (5%)</th>
+            <th style="padding:10px;">Combined Comm. (15% + 5%)</th>
             <th style="padding:10px;">Net Cash Settlement</th>
             <th style="padding:10px;">UTR / Status</th>
             <th style="padding:10px;">Action / Payout / Chat</th>
@@ -164,7 +194,7 @@
             <th style="padding:10px;">School / Org Code</th>
             <th style="padding:10px;">Verified Online Received</th>
             <th style="padding:10px;">Net Cash Settled to NVMSO</th>
-            <th style="padding:10px;">Referral Paid Out</th>
+            <th style="padding:10px;">Combined Comm. Paid Out</th>
             <th style="padding:10px;">NVMSO Net Profit</th>
           </tr>
         </thead>
@@ -197,7 +227,7 @@
   <!-- 3. SCHOOL-WISE RANKING (DUAL-COLUMN SPLIT GRID: CLASS 1 TO 6 & CLASS 7 TO 12) -->
   <div class="card-box" style="border: 1px solid #facc15;">
     <h3 style="color:#facc15; text-align:left; margin-bottom:6px;">🏆 School-Wise Dual-Column Split Rankings (Class 1–12)</h3>
-    <p style="font-size:12px; color:#94a3b8; margin:0 0 12px 0;">Split view: <strong>Class 1 to 6</strong> (Left) and <strong>Class 7 to 12</strong> (Right).</p>
+    <p style="font-size:12px; color:#94a3b8; margin:0 0 12px 0;">Split view: <strong>Class 1 to 6</strong> (Left) and <strong>Class 7 to 12</strong> (Right). When <strong>All Schools Combined</strong> is selected, Top 10 students across all schools are shown.</p>
     <div style="margin-bottom:15px;">
       <select id="ranking-school-select" onchange="loadSchoolRankings()" style="min-width: 250px; background:#020617; color:#fff; border:1px solid #475569; padding:8px; border-radius:6px;">
         <option value="ALL">🏫 All Schools Combined</option>
@@ -208,7 +238,7 @@
 
   <!-- 4. SCHOOL-WISE STUDENT DETAILS LEDGER -->
   <div class="card-box" style="border: 1px solid #10b981;">
-    <h3 style="color:#10b981; text-align:left; margin-bottom:12px;">📋 School-Wise Student Details Ledger &amp; Manual Score Entry</h3>
+    <h3 style="color:#10b981; text-align:left; margin-bottom:12px;">📋 School-Wise Student Details Ledger, Manual Score &amp; Answer Key</h3>
     <div style="margin-bottom:15px;">
       <select id="ledger-school-select" onchange="loadSchoolStudentLedger()" style="min-width: 250px; background:#020617; color:#fff; border:1px solid #475569; padding:8px; border-radius:6px;">
         <option value="ALL">📋 All Schools Ledger</option>
@@ -222,7 +252,7 @@
             <th style="padding:10px;">Class</th>
             <th style="padding:10px;">Payment Status &amp; UTR</th>
             <th style="padding:10px;">Marks / %</th>
-            <th style="padding:10px;">Action / Manual Score</th>
+            <th style="padding:10px;">Action / Manual Score / Answer Key</th>
           </tr>
         </thead>
         <tbody id="ledger-student-rows" style="color: #f8fafc;"></tbody>
@@ -232,10 +262,10 @@
 
 </div>
 
-<!-- MANUAL SCORE ENTRY MODAL (OFFLINE OMR STUDENTS) -->
+<!-- MANUAL SCORE ENTRY MODAL (OFFLINE OMR & CLASS 1-2 MANUAL STUDENTS) -->
 <div id="manual-score-modal" class="modal-backdrop hidden">
   <div style="background:#0f172a; border:2px solid #38bdf8; padding:25px; border-radius:12px; width:100%; max-width:400px; box-shadow: 0 10px 25px rgba(0,0,0,0.5);">
-    <h3 style="color:#38bdf8; margin-bottom:10px;">✍️ Manual Score Entry (Offline / OMR)</h3>
+    <h3 style="color:#38bdf8; margin-bottom:10px;">✍️ Manual Score Entry</h3>
     <p id="modal-student-info" style="font-size:12px; color:#cbd5e1; margin-bottom:15px; font-weight:600;"></p>
     <input type="hidden" id="modal-student-id">
 
@@ -256,6 +286,30 @@
   </div>
 </div>
 
-<script src="central.js?v=29"></script>
+<!-- ONLINE EXAM ANSWER KEY & TRANSPARENCY MODAL -->
+<div id="answer-key-modal" class="modal-backdrop hidden">
+  <div style="background:#0f172a; border:2px solid #38bdf8; padding:22px; border-radius:12px; width:100%; max-width:860px; max-height:88vh; overflow-y:auto; box-shadow:0 12px 30px rgba(0,0,0,0.65);">
+    <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; border-bottom:1px solid #334155; padding-bottom:12px; margin-bottom:14px;">
+      <div>
+        <h3 style="color:#38bdf8; margin:0 0 4px 0;">📄 Online Exam Question Paper &amp; Official Answer Key</h3>
+        <div id="answer-key-student-meta" style="font-size:12px; color:#cbd5e1;"></div>
+      </div>
+      <div class="no-print" style="display:flex; gap:8px; align-items:center;">
+        <button type="button" onclick="window.print()" style="background:#10b981; color:#020617; border:none; padding:7px 12px; border-radius:6px; font-size:12px; font-weight:800; cursor:pointer;">🖨️ Print / Save PDF</button>
+        <button type="button" onclick="closeAnswerKeyModal()" style="background:#dc2626; color:#fff; border:none; padding:7px 12px; border-radius:6px; font-size:12px; font-weight:800; cursor:pointer;">✕ Close</button>
+      </div>
+    </div>
+
+    <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:14px; font-size:12px;">
+      <span style="background:rgba(34,197,94,0.16); color:#4ade80; border:1px solid #22c55e; padding:4px 10px; border-radius:999px; font-weight:700;">🟢 Right Answer</span>
+      <span style="background:rgba(239,68,68,0.16); color:#f87171; border:1px solid #ef4444; padding:4px 10px; border-radius:999px; font-weight:700;">🔴 Wrong Answer</span>
+      <span style="background:rgba(250,204,21,0.16); color:#facc15; border:1px solid #eab308; padding:4px 10px; border-radius:999px; font-weight:700;">🟡 Not Attempted</span>
+    </div>
+
+    <div id="answer-key-items-container" style="display:flex; flex-direction:column; gap:10px;"></div>
+  </div>
+</div>
+
+<script src="central.js?v=30"></script>
 </body>
 </html>
