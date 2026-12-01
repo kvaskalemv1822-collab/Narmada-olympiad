@@ -21,14 +21,29 @@ function escapeHtml(str) {
     .replace(/'/g, "&#39;");
 }
 
+function formatTitleCase(str) {
+  return String(str ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/\b([a-z])/g, (_, ch) => ch.toUpperCase());
+}
+
 function normalizeSubjectLabel(sub) {
   const s = String(sub || "").trim();
   const low = s.toLowerCase();
   if (!s) return "General";
-  if (low === "math" || low === "maths") return "Mathematics";
+  if (low === "math" || low === "maths" || low === "mathematics") return "Mathematics";
+  if (low === "sci" || low === "science") return "Science";
   if (low === "gk" || low === "general knowledge") return "General Knowledge";
   if (low === "chemistry (maths)" || low === "chemistry (bio)") return "Chemistry";
-  return s;
+  return formatTitleCase(s);
+}
+
+function getSubjectSortPriority(subjectName) {
+  const low = normalizeSubjectLabel(subjectName).toLowerCase();
+  if (low === "science") return 1;
+  if (low === "mathematics") return 2;
+  return 3;
 }
 
 function buildSafeUpiUri(upiId, payeeName, amount) {
@@ -44,9 +59,6 @@ function buildSafeUpiUri(upiId, payeeName, amount) {
 
 document.addEventListener("DOMContentLoaded", () => {
   fetchPortalConfig();
-  if (typeof window.handleStreamChange === "function") {
-    window.handleStreamChange(document.getElementById("std-stream")?.value || "Maths");
-  }
 
   ["std-roll", "login-roll", "res-roll"].forEach(id => {
     const el = document.getElementById(id);
@@ -158,28 +170,17 @@ function filterQuestionsForStudent(questions, student) {
   if (!clsNum) return [];
 
   const streamRaw = String(student?.stream || "").trim().toLowerCase();
-  const subRaw = normalizeSubjectLabel(student?.subject || student?.selectedSubject || "").toLowerCase();
 
   let studentBucket = "";
   if (clsNum >= 1 && clsNum <= 10) {
     studentBucket = `class-${clsNum}`;
   } else if (clsNum >= 11 && clsNum <= 12) {
-    if (
-      streamRaw.includes("bio") ||
-      streamRaw.includes("zoology") ||
-      streamRaw.includes("botany") ||
-      ["zoology", "botany", "general science"].includes(subRaw)
-    ) {
+    if (streamRaw.includes("bio")) {
       studentBucket = `class-${clsNum}-biology`;
     } else {
       studentBucket = `class-${clsNum}-maths`;
     }
   }
-
-  const specificSubjectFilter =
-    subRaw && !["general", "maths", "mathematics", "biology", "science"].includes(subRaw)
-      ? subRaw
-      : "";
 
   return (questions || []).filter(q => {
     const qBucket = resolveQuestionBucket(q);
@@ -189,10 +190,7 @@ function filterQuestionsForStudent(questions, student) {
     const qSubNorm = normalizeSubjectLabel(q.subject || "").toLowerCase();
 
     if (clsNum >= 1 && clsNum <= 10) {
-      const sameClass = qBucket === `class-${clsNum}` || qClsNum === clsNum;
-      if (!sameClass) return false;
-      if (specificSubjectFilter && qSubNorm !== specificSubjectFilter) return false;
-      return true;
+      return qBucket === `class-${clsNum}` || qClsNum === clsNum;
     }
 
     if (clsNum >= 11 && clsNum <= 12) {
@@ -205,9 +203,7 @@ function filterQuestionsForStudent(questions, student) {
           !qSubNorm ||
           qSubNorm === "general" ||
           SENIOR_MATHS_SUBJECTS.map(x => x.toLowerCase()).includes(qSubNorm);
-        if (!validBucket || !allowedSub) return false;
-        if (specificSubjectFilter && qSubNorm !== specificSubjectFilter) return false;
-        return true;
+        return validBucket && allowedSub;
       }
 
       if (studentBucket.endsWith("-biology")) {
@@ -219,9 +215,7 @@ function filterQuestionsForStudent(questions, student) {
           !qSubNorm ||
           qSubNorm === "general" ||
           SENIOR_BIO_SUBJECTS.map(x => x.toLowerCase()).includes(qSubNorm);
-        if (!validBucket || !allowedSub) return false;
-        if (specificSubjectFilter && qSubNorm !== specificSubjectFilter) return false;
-        return true;
+        return validBucket && allowedSub;
       }
     }
 
@@ -370,19 +364,28 @@ window.showReviewDetailsModal = function () {
     }
   }
 
+  const selectedClassVal = document.getElementById("std-class").value;
+  const isSenior = extractClassNumber(selectedClassVal) >= 11;
+  const streamVal = isSenior ? (document.getElementById("std-stream")?.value || "").trim() : "";
+
+  if (isSenior && !streamVal) {
+    alert("⚠️ Please select Academic Stream (Maths or Biology) for Class 11–12!");
+    return;
+  }
+
   const schoolNameDisplayElem = document.getElementById("school-name-display");
   const schoolFullName = schoolNameDisplayElem
     ? schoolNameDisplayElem.textContent.replace("✅ School Authorized: ", "")
     : document.getElementById("org-code").value.toUpperCase();
-  const selectedClassVal = document.getElementById("std-class").value;
-  const isSenior = extractClassNumber(selectedClassVal) >= 11;
-  const streamVal = isSenior ? document.getElementById("std-stream")?.value || "" : "";
-  const subjectVal = isSenior ? document.getElementById("std-subject")?.value || "" : "";
+
+  const formattedStudentName = formatTitleCase(document.getElementById("std-name").value);
+  const formattedMotherName = formatTitleCase(document.getElementById("std-mother").value);
+  const formattedFatherName = formatTitleCase(document.getElementById("std-father").value);
 
   const streamRow = isSenior
     ? `<div style="display: flex; gap: 12px; margin-bottom: 10px; border-bottom: 1px dashed #334155; padding-bottom: 8px; text-align: left;">
-        <span style="color: #94a3b8; width: 140px; flex-shrink: 0;">Stream / Subject :-</span>
-        <strong style="color: #c084fc;">${escapeHtml(streamVal)}${subjectVal ? ` (${escapeHtml(subjectVal)})` : ""}</strong>
+        <span style="color: #94a3b8; width: 140px; flex-shrink: 0;">Academic Stream :-</span>
+        <strong style="color: #c084fc;">${escapeHtml(streamVal)}</strong>
       </div>`
     : "";
 
@@ -397,15 +400,15 @@ window.showReviewDetailsModal = function () {
     </div>
     <div style="display: flex; gap: 12px; margin-bottom: 10px; border-bottom: 1px dashed #334155; padding-bottom: 8px; text-align: left;">
       <span style="color: #94a3b8; width: 140px; flex-shrink: 0;">Student Name :-</span> 
-      <strong style="color: #fff;">${escapeHtml(document.getElementById("std-name").value)}</strong>
+      <strong style="color: #fff;">${escapeHtml(formattedStudentName)}</strong>
     </div>
     <div style="display: flex; gap: 12px; margin-bottom: 10px; border-bottom: 1px dashed #334155; padding-bottom: 8px; text-align: left;">
       <span style="color: #94a3b8; width: 140px; flex-shrink: 0;">Mother's Name :-</span> 
-      <strong style="color: #fff;">${escapeHtml(document.getElementById("std-mother").value)}</strong>
+      <strong style="color: #fff;">${escapeHtml(formattedMotherName)}</strong>
     </div>
     <div style="display: flex; gap: 12px; margin-bottom: 10px; border-bottom: 1px dashed #334155; padding-bottom: 8px; text-align: left;">
       <span style="color: #94a3b8; width: 140px; flex-shrink: 0;">Father's Name :-</span> 
-      <strong style="color: #fff;">${escapeHtml(document.getElementById("std-father").value)}</strong>
+      <strong style="color: #fff;">${escapeHtml(formattedFatherName)}</strong>
     </div>
     <div style="display: flex; gap: 12px; margin-bottom: 10px; border-bottom: 1px dashed #334155; padding-bottom: 8px; text-align: left;">
       <span style="color: #94a3b8; width: 140px; flex-shrink: 0;">Class :-</span> 
@@ -462,18 +465,21 @@ window.submitStudentRegistration = function () {
 
   const classVal = document.getElementById("std-class")?.value || "";
   const isSenior = extractClassNumber(classVal) >= 11;
-  const streamVal = isSenior ? document.getElementById("std-stream")?.value || "" : "";
-  const subjectVal = isSenior ? document.getElementById("std-subject")?.value || streamVal : "";
+  const streamVal = isSenior ? (document.getElementById("std-stream")?.value || "").trim() : "";
+
+  if (isSenior && !streamVal) {
+    alert("⚠️ Please select Academic Stream (Maths or Biology) first!");
+    return;
+  }
 
   const payload = {
     orgCode: (document.getElementById("org-code")?.value || "").trim().toUpperCase(),
-    studentName: (document.getElementById("std-name")?.value || "").trim(),
-    motherName: (document.getElementById("std-mother")?.value || "").trim(),
-    fatherName: (document.getElementById("std-father")?.value || "").trim(),
+    studentName: formatTitleCase(document.getElementById("std-name")?.value || ""),
+    motherName: formatTitleCase(document.getElementById("std-mother")?.value || ""),
+    fatherName: formatTitleCase(document.getElementById("std-father")?.value || ""),
     studentClass: classVal,
     rollNumber: (document.getElementById("std-roll")?.value || "").trim(),
     stream: streamVal,
-    subject: subjectVal,
     contactNumber: (document.getElementById("std-contact")?.value || "").trim(),
     paymentMode: payMode,
     utrNumber: utrInput || "NOT_PROVIDED"
@@ -544,9 +550,10 @@ window.proceedToActualExamPaper = function () {
 
   const clsText = studentSessionData?.studentClass ? `Class ${studentSessionData.studentClass}` : "";
   const streamText = studentSessionData?.stream ? ` (${studentSessionData.stream})` : "";
+  const displayName = formatTitleCase(studentSessionData?.studentName || "");
   const infoEl = document.getElementById("exam-student-info");
   if (infoEl) {
-    infoEl.textContent = `Student: ${studentSessionData?.studentName || ""} | ${clsText}${streamText}`;
+    infoEl.textContent = `Student: ${displayName} | ${clsText}${streamText}`;
   }
 
   loadExamQuestionsForClass();
@@ -558,7 +565,6 @@ function loadExamQuestionsForClass() {
   const params = new URLSearchParams();
   if (studentSessionData?.studentClass) params.set("studentClass", studentSessionData.studentClass);
   if (studentSessionData?.stream) params.set("stream", studentSessionData.stream);
-  if (studentSessionData?.subject) params.set("subject", studentSessionData.subject);
 
   const sessionToken = studentSessionData?.sessionToken || "";
   const url = `${SERVER_URL}/api/student/questions${params.toString() ? `?${params.toString()}` : ""}`;
@@ -583,7 +589,7 @@ function loadExamQuestionsForClass() {
 
         currentExamQuestions.forEach((q, idx) => {
           const qId = escapeHtml(q.id);
-          const subBadge = q.subject ? ` <span style="font-size:11px; color:#0284c7;">[${escapeHtml(q.subject)}]</span>` : "";
+          const subBadge = q.subject ? ` <span style="font-size:11px; color:#0284c7;">[${escapeHtml(normalizeSubjectLabel(q.subject))}]</span>` : "";
           qContainer.innerHTML += `
             <div style="background: #ffffff; border: 1px solid #ccc; padding: 15px; border-radius: 8px; margin-bottom: 12px; color: #333;">
               <p style="color: #1e3c72; font-weight: bold; margin-bottom: 8px;">Q${idx + 1}.${subBadge} ${escapeHtml(q.questionText || q.question || "")}</p>
@@ -712,14 +718,15 @@ function renderSubjectWiseScorecard(resData) {
       ? Number(((scoreVal / maxMarks) * 100).toFixed(2))
       : 0;
 
-  const streamLabel = resData.stream ? ` (${escapeHtml(resData.stream)})` : "";
+  const streamLabel = resData.stream ? ` (${escapeHtml(formatTitleCase(resData.stream))})` : "";
+  const formattedCandidateName = formatTitleCase(resData.studentName || "") || "-";
 
   if (detailsEl) {
     detailsEl.innerHTML = `
       <table style="width:100%; border-collapse:collapse; font-size:12px;">
         <tr>
           <td style="padding:5px 8px; border:1px solid #cbd5e1; background:#f8fafc; font-weight:700; width:22%;">Candidate Name</td>
-          <td style="padding:5px 8px; border:1px solid #cbd5e1; width:28%;">${escapeHtml(resData.studentName || "-")}</td>
+          <td style="padding:5px 8px; border:1px solid #cbd5e1; width:28%; font-weight:700;">${escapeHtml(formattedCandidateName)}</td>
           <td style="padding:5px 8px; border:1px solid #cbd5e1; background:#f8fafc; font-weight:700; width:22%;">Roll Number</td>
           <td style="padding:5px 8px; border:1px solid #cbd5e1; width:28%;">${escapeHtml(resData.rollNumber || "-")}</td>
         </tr>
@@ -737,11 +744,21 @@ function renderSubjectWiseScorecard(resData) {
     `;
   }
 
-  const breakdown = Array.isArray(resData.subjectBreakdown)
+  const rawBreakdown = Array.isArray(resData.subjectBreakdown)
     ? resData.subjectBreakdown
     : resData.subjectBreakdown && typeof resData.subjectBreakdown === "object"
     ? Object.entries(resData.subjectBreakdown).map(([subject, stats]) => ({ subject, ...(stats || {}) }))
     : [];
+
+  // Sort subjects: Science first, then Mathematics, then remaining subjects
+  const breakdown = [...rawBreakdown].sort((a, b) => {
+    const subA = normalizeSubjectLabel(a.subject || a.name || "Subject");
+    const subB = normalizeSubjectLabel(b.subject || b.name || "Subject");
+    const prioA = getSubjectSortPriority(subA);
+    const prioB = getSubjectSortPriority(subB);
+    if (prioA !== prioB) return prioA - prioB;
+    return subA.localeCompare(subB);
+  });
 
   let sumQs = 0;
   let sumRight = 0;
@@ -779,7 +796,7 @@ function renderSubjectWiseScorecard(resData) {
         })
         .join("");
     } else {
-      const subName = resData.subject ? normalizeSubjectLabel(resData.subject) : "Overall Examination";
+      const subName = "Overall Examination";
       sumQs = Number(resData.totalQuestions || maxMarks);
       sumRight = Number(resData.correctCount ?? "-");
       sumWrong = Number(resData.wrongCount ?? "-");
@@ -845,7 +862,7 @@ window.printStudentScorecard = function () {
         table { width: 100%; border-collapse: collapse; }
       </style>
     </head>
-    <body>${escapeHtml(sheet.innerHTML) ? sheet.outerHTML : ""}</body>
+    <body>${sheet.outerHTML}</body>
     </html>
   `);
   win.document.close();
@@ -856,11 +873,32 @@ window.printStudentScorecard = function () {
   }, 200);
 };
 
+function showResultError(msg) {
+  const scorecardBox = document.getElementById("student-scorecard-box");
+  const officialSheet = document.getElementById("official-scorecard-sheet");
+  if (!scorecardBox) return;
+
+  scorecardBox.style.display = "block";
+  if (officialSheet) officialSheet.classList.add("hidden");
+
+  let errEl = document.getElementById("result-error-msg");
+  if (!errEl) {
+    errEl = document.createElement("p");
+    errEl.id = "result-error-msg";
+    errEl.style.cssText = "color: #f87171; text-align: center; padding: 20px; font-weight: 700;";
+    scorecardBox.prepend(errEl);
+  }
+  errEl.classList.remove("hidden");
+  errEl.textContent = `❌ ${msg}`;
+}
+
 window.fetchStudentResult = function () {
   const orgCode = (document.getElementById("res-org-code")?.value || "").trim().toUpperCase();
   const roll = (document.getElementById("res-roll")?.value || "").trim();
   const scorecardBox = document.getElementById("student-scorecard-box");
   const officialSheet = document.getElementById("official-scorecard-sheet");
+  const errEl = document.getElementById("result-error-msg");
+
   if (!orgCode || !roll) {
     alert("Enter School Code and Roll No.");
     return;
@@ -874,21 +912,39 @@ window.fetchStudentResult = function () {
     .then(res => res.json())
     .then(data => {
       if (!scorecardBox) return;
-      scorecardBox.style.display = "block";
       if (data && data.status === "success" && data.result) {
+        const res = data.result;
+        const hasAttempted =
+          res.examSubmitted === true ||
+          res.examCompleted === true ||
+          res.isExamSubmitted === true ||
+          String(res.examStatus || "").toLowerCase() === "completed" ||
+          String(res.examStatus || "").toLowerCase() === "submitted" ||
+          Number(res.attemptedQuestions || 0) > 0 ||
+          Number(res.correctCount || 0) > 0 ||
+          Number(res.wrongCount || 0) > 0 ||
+          (Array.isArray(res.subjectBreakdown) &&
+            res.subjectBreakdown.some(s => Number(s.right || s.correct || s.wrong || s.incorrect || 0) > 0)) ||
+          (res.subjectBreakdown &&
+            !Array.isArray(res.subjectBreakdown) &&
+            typeof res.subjectBreakdown === "object" &&
+            Object.values(res.subjectBreakdown).some(s => Number(s?.right || s?.correct || s?.wrong || s?.incorrect || 0) > 0));
+
+        if (!hasAttempted) {
+          showResultError("Exam not attempted yet. Result is only declared after completing the examination.");
+          return;
+        }
+
+        if (errEl) errEl.classList.add("hidden");
+        scorecardBox.style.display = "block";
         if (officialSheet) officialSheet.classList.remove("hidden");
-        renderSubjectWiseScorecard(data.result);
+        renderSubjectWiseScorecard(res);
       } else {
-        if (officialSheet) officialSheet.classList.add("hidden");
-        scorecardBox.innerHTML = `<p style="color: #d9534f; text-align: center; padding: 20px;">❌ ${escapeHtml(data?.message || "Result not found")}</p>`;
+        showResultError(data?.message || "Result not found");
       }
     })
     .catch(() => {
-      if (scorecardBox) {
-        if (officialSheet) officialSheet.classList.add("hidden");
-        scorecardBox.style.display = "block";
-        scorecardBox.innerHTML = `<p style="color: #d9534f; text-align: center; padding: 20px;">❌ Network error while fetching result.</p>`;
-      }
+      showResultError("Network error while fetching result.");
     });
 };
 
@@ -899,22 +955,16 @@ window.handlePaymentModeChange = mode => {
   }
 };
 
-window.handleStreamChange = streamVal => {
-  const subjectSelect = document.getElementById("std-subject");
-  if (!subjectSelect) return;
-  const isBio = String(streamVal || "").toLowerCase().includes("bio");
-  const list = isBio ? SENIOR_BIO_SUBJECTS : SENIOR_MATHS_SUBJECTS;
-  subjectSelect.innerHTML = list
-    .map(sub => `<option value="${escapeHtml(sub)}">${escapeHtml(sub)}</option>`)
-    .join("");
-};
-
 window.handleClassChange = val => {
   const isSenior = extractClassNumber(val) >= 11;
-  document.getElementById("senior-stream-container")?.classList.toggle("hidden", !isSenior);
-  document.getElementById("stream-group")?.classList.toggle("hidden", !isSenior);
-  document.getElementById("subject-group")?.classList.toggle("hidden", !isSenior);
-  if (isSenior && typeof window.handleStreamChange === "function") {
-    window.handleStreamChange(document.getElementById("std-stream")?.value || "Maths");
+  const streamContainer = document.getElementById("senior-stream-container");
+  const streamGroup = document.getElementById("stream-group");
+  const streamSelect = document.getElementById("std-stream");
+
+  streamContainer?.classList.toggle("hidden", !isSenior);
+  streamGroup?.classList.toggle("hidden", !isSenior);
+
+  if (streamSelect) {
+    streamSelect.value = "";
   }
 };
