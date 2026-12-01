@@ -211,42 +211,6 @@ def _normalize_exam_mode(val) -> str:
     return ""
 
 
-def _to_title_case_name(name_str) -> str:
-    cleaned = " ".join(str(name_str or "").strip().split())
-    if not cleaned:
-        return ""
-    return " ".join(word.capitalize() for word in cleaned.split(" "))
-
-
-def _clean_number(val, fallback: float = 0.0):
-    try:
-        num = float(val)
-        if num != num:
-            return fallback
-        if num.is_integer():
-            return int(num)
-        return round(num, 2)
-    except Exception:
-        return fallback
-
-
-def _get_question_positive_marks(q_data: dict) -> float:
-    raw = q_data.get("marks")
-    if raw is None or raw == "":
-        raw = q_data.get("positiveMarks")
-    if raw is None or raw == "":
-        raw = q_data.get("points")
-    if raw is None or raw == "":
-        return 1.0
-    try:
-        val = float(raw)
-        if val != val or val <= 0:
-            return 1.0
-        return min(100.0, val)
-    except Exception:
-        return 1.0
-
-
 @app.after_request
 def apply_security_headers(response):
     response.headers["X-Content-Type-Options"] = "nosniff"
@@ -296,7 +260,7 @@ def _normalize_subject_name(sub_str: str) -> str:
 
 
 def _display_subject_name(sub_str: str) -> str:
-    raw = " ".join(str(sub_str or "").strip().split())
+    raw = str(sub_str or "").strip()
     low = raw.lower()
     if not raw:
         return "General"
@@ -306,7 +270,7 @@ def _display_subject_name(sub_str: str) -> str:
         return "General Knowledge"
     if low in ("chemistry (maths)", "chemistry (bio)", "chemistry"):
         return "Chemistry"
-    return " ".join(part.capitalize() for part in raw.split(" "))
+    return raw
 
 
 def _resolve_student_bucket(student_class_str, stream_str="", subject_str=""):
@@ -402,54 +366,6 @@ def _filter_questions_for_student(questions_list, student_data):
     return filtered
 
 
-def _build_student_answer_sheet_data(s_data: dict, all_questions_list: list, default_q_limit: int = 30):
-    submitted_answers = s_data.get("submittedAnswers")
-    answers_map = submitted_answers if isinstance(submitted_answers, dict) else {}
-
-    matched = _filter_questions_for_student(all_questions_list, s_data)
-    q_pool = matched if matched else all_questions_list
-    selected_q = q_pool[: max(1, min(300, int(default_q_limit or 30)))]
-
-    paper_items = []
-    responses_list = []
-
-    for idx, q in enumerate(selected_q, start=1):
-        q_id = str(q.get("id") or f"Q{idx}")
-        q_text = str(q.get("question") or q.get("questionText") or f"Question {idx}").strip()
-        opt_a = str(q.get("optionA") or "").strip()
-        opt_b = str(q.get("optionB") or "").strip()
-        opt_c = str(q.get("optionC") or "").strip()
-        opt_d = str(q.get("optionD") or "").strip()
-        correct_opt = str(q.get("correctOption") or q.get("answer") or "").strip().upper()
-        clicked_opt = str(answers_map.get(q_id) or "").strip().upper()
-        pos_marks = _clean_number(_get_question_positive_marks(q), 1.0)
-
-        responses_list.append(clicked_opt)
-        paper_items.append({
-            "qNo": idx,
-            "id": q_id,
-            "question": q_text,
-            "questionText": q_text,
-            "subject": _display_subject_name(q.get("subject") or "General"),
-            "marks": pos_marks,
-            "options": {
-                "A": opt_a,
-                "B": opt_b,
-                "C": opt_c,
-                "D": opt_d,
-            },
-            "optionA": opt_a,
-            "optionB": opt_b,
-            "optionC": opt_c,
-            "optionD": opt_d,
-            "correctOption": correct_opt,
-            "clickedOption": clicked_opt,
-            "isCorrect": bool(clicked_opt and correct_opt and clicked_opt == correct_opt),
-        })
-
-    return paper_items, answers_map, responses_list
-
-
 def _compute_subject_breakdown(eval_questions: list, answers_map: dict):
     grouped = {}
     ordered_keys = []
@@ -459,14 +375,11 @@ def _compute_subject_breakdown(eval_questions: list, answers_map: dict):
         raw_sub = q.get("subject") or "General"
         disp_sub = _display_subject_name(raw_sub)
         key = disp_sub.lower()
-        q_pos_marks = _get_question_positive_marks(q)
 
         if key not in grouped:
             grouped[key] = {
                 "subject": disp_sub,
                 "totalQuestions": 0,
-                "correct": 0,
-                "incorrect": 0,
                 "right": 0,
                 "wrong": 0,
                 "obtainedMarks": 0.0,
@@ -476,29 +389,29 @@ def _compute_subject_breakdown(eval_questions: list, answers_map: dict):
 
         entry = grouped[key]
         entry["totalQuestions"] += 1
-        entry["maxMarks"] += q_pos_marks
+        entry["maxMarks"] += 1.0
 
         selected_opt = str((answers_map or {}).get(q_id) or "").strip().upper()
         if selected_opt not in ("A", "B", "C", "D"):
             continue
 
         correct_opt = str(q.get("correctOption") or "").strip().upper()
-        neg_marking = max(0.0, min(20.0, float(q.get("negativeMarking") or 0)))
+        neg_marking = max(0.0, min(5.0, float(q.get("negativeMarking") or 0)))
 
         if selected_opt == correct_opt:
-            entry["correct"] += 1
             entry["right"] += 1
-            entry["obtainedMarks"] += q_pos_marks
+            entry["obtainedMarks"] += 1.0
         else:
-            entry["incorrect"] += 1
             entry["wrong"] += 1
             entry["obtainedMarks"] -= neg_marking
 
     result_list = []
     for key in ordered_keys:
         item = grouped[key]
-        item["obtainedMarks"] = _clean_number(max(0.0, min(item["maxMarks"], item["obtainedMarks"])), 0.0)
-        item["maxMarks"] = _clean_number(item["maxMarks"], 0.0)
+        item["obtainedMarks"] = round(max(0.0, min(item["maxMarks"], item["obtainedMarks"])), 2)
+        item["maxMarks"] = int(item["maxMarks"]) if float(item["maxMarks"]).is_integer() else round(item["maxMarks"], 2)
+        if float(item["obtainedMarks"]).is_integer():
+            item["obtainedMarks"] = int(item["obtainedMarks"])
         result_list.append(item)
 
     return result_list
@@ -515,9 +428,6 @@ def _sanitize_org_profile(org_code: str, od: dict) -> dict:
     clean["upiId"] = upi_val
     clean["payoutUpi"] = upi_val
     clean["principalApproved"] = bool(clean.get("principalApproved", False))
-    sig_val = str(clean.get("organizerSignature") or clean.get("signature") or "").strip()
-    clean["organizerSignature"] = sig_val
-    clean["signature"] = sig_val
     return clean
 
 
@@ -723,15 +633,15 @@ def secure_registration():
         data = _json_body()
         org_code = str(data.get("orgCode", "")).strip().upper()
         roll_num = str(data.get("rollNumber", "")).strip()
-        student_name = _to_title_case_name(data.get("studentName", ""))
+        student_name = str(data.get("studentName", "")).strip()
         student_class = str(data.get("studentClass", "")).strip()
         payment_mode = str(data.get("paymentMode", "online")).strip().lower()
         if payment_mode not in ("online", "offline"):
             payment_mode = "online"
 
         utr_number = "".join(ch for ch in str(data.get("utrNumber", "")).strip().upper() if ch.isalnum()) or "NOT_PROVIDED"
-        mother_name = _to_title_case_name(data.get("motherName", ""))
-        father_name = _to_title_case_name(data.get("fatherName", ""))
+        mother_name = str(data.get("motherName", "")).strip()
+        father_name = str(data.get("fatherName", "")).strip()
         stream = str(data.get("stream", "")).strip()
         subject = str(data.get("subject", "")).strip()
         contact_number = "".join(ch for ch in str(data.get("contactNumber", "")) if ch.isdigit())
@@ -866,7 +776,6 @@ def student_login():
             s_data["schoolName"] = org_code
             s_data["examMode"] = _normalize_exam_mode(s_data.get("examMode"))
 
-        s_data["studentName"] = _to_title_case_name(s_data.get("studentName", ""))
         s_data.pop("submittedAnswers", None)
         s_data["id"] = student_doc.id
         s_data["studentId"] = student_id
@@ -923,7 +832,6 @@ def student_get_questions():
         safe_questions = []
         for q_data in questions:
             clean_q = dict(q_data)
-            clean_q["marks"] = _clean_number(_get_question_positive_marks(q_data), 1.0)
             clean_q.pop("correctOption", None)
             clean_q.pop("answer", None)
             safe_questions.append(clean_q)
@@ -981,14 +889,12 @@ def student_submit_exam():
         )
         if matched_q_list:
             selected_q_list = matched_q_list[:configured_q_limit]
+            total_marks = max(1, len(selected_q_list))
             allowed_q_ids = {q["id"] for q in selected_q_list}
         else:
             selected_q_list = [{"id": q.id, **q.to_dict()} for q in all_q_docs[:configured_q_limit]]
+            total_marks = max(1, len(selected_q_list) or configured_q_limit)
             allowed_q_ids = {q["id"] for q in selected_q_list}
-
-        total_max_marks = sum(_get_question_positive_marks(q) for q in selected_q_list)
-        if total_max_marks <= 0:
-            total_max_marks = float(max(1, len(selected_q_list) or configured_q_limit))
 
         obtained_score = 0.0
         sanitized_answers = {}
@@ -1002,27 +908,26 @@ def student_submit_exam():
                 continue
             sanitized_answers[q_id_str] = opt_clean
 
-            q_obj = questions_map[q_id_str]
-            correct_opt = str(q_obj.get("correctOption", "")).strip().upper()
-            pos_marks = _get_question_positive_marks(q_obj)
-            neg_marking = max(0.0, min(20.0, float(q_obj.get("negativeMarking", 0) or 0)))
+            correct_opt = str(questions_map[q_id_str].get("correctOption", "")).strip().upper()
+            neg_marking = max(0.0, min(5.0, float(questions_map[q_id_str].get("negativeMarking", 0) or 0)))
 
             if opt_clean and opt_clean == correct_opt:
-                obtained_score += pos_marks
+                obtained_score += 1.0
             elif opt_clean and opt_clean != correct_opt:
                 obtained_score -= neg_marking
 
-        final_score = _clean_number(max(0.0, min(float(total_max_marks), obtained_score)), 0.0)
-        total_marks_clean = _clean_number(total_max_marks, 1.0)
-        percentage = round((float(final_score) / float(total_marks_clean)) * 100, 2) if float(total_marks_clean) > 0 else 0.0
+        final_score = max(0.0, min(float(total_marks), round(obtained_score, 2)))
+        if float(final_score).is_integer():
+            final_score = int(final_score)
+        percentage = round((final_score / total_marks) * 100, 2)
 
         subject_breakdown = _compute_subject_breakdown(selected_q_list, sanitized_answers)
 
         update_payload = {
             "examCompleted": True,
             "score": final_score,
-            "totalMarks": total_marks_clean,
-            "totalQuestions": len(selected_q_list),
+            "totalMarks": total_marks,
+            "totalQuestions": total_marks,
             "percentage": percentage,
             "subjectBreakdown": subject_breakdown,
             "autoSubmitted": bool(auto_submitted or elapsed_exceeded),
@@ -1052,9 +957,7 @@ def student_submit_exam():
         return jsonify({
             "status": "success",
             "score": final_score,
-            "total": total_marks_clean,
-            "totalMarks": total_marks_clean,
-            "totalQuestions": len(selected_q_list),
+            "total": total_marks,
             "percentage": percentage,
             "subjectBreakdown": subject_breakdown,
         }), 200
@@ -1087,83 +990,35 @@ def student_get_result():
             return jsonify({"status": "error", "message": "Student record not found."}), 404
 
         s_data = student_doc.to_dict() or {}
-        exam_attempted = bool(s_data.get("examCompleted", False) or s_data.get("manualEntry", False))
-        if not exam_attempted:
-            return jsonify({
-                "status": "error",
-                "message": "🚫 Exam has not been attempted yet! Result can only be checked after completing the exam."
-            }), 403
-
         submitted_answers = s_data.get("submittedAnswers") or {}
         s_data.pop("submittedAnswers", None)
 
         org_doc = db.collection("organizers").document(org_code).get()
-        org_d = org_doc.to_dict() if org_doc.exists else {}
-        school_name = org_d.get("schoolName", org_code)
-        organizer_sig = str(org_d.get("organizerSignature") or org_d.get("signature") or "").strip()
-
-        all_q_docs = list(db.collection("questions").stream())
-        all_questions_list = [{"id": q.id, **q.to_dict()} for q in all_q_docs]
-        matched_q_list = _filter_questions_for_student(all_questions_list, s_data)
-        eval_q_list = matched_q_list if matched_q_list else all_questions_list
+        s_data["schoolName"] = org_doc.to_dict().get("schoolName", org_code) if org_doc.exists else org_code
 
         subject_breakdown = s_data.get("subjectBreakdown")
-        if not isinstance(subject_breakdown, list) or not subject_breakdown:
-            subject_breakdown = _compute_subject_breakdown(eval_q_list, submitted_answers if isinstance(submitted_answers, dict) else {})
-        else:
-            normalized_rows = []
-            for row in subject_breakdown:
-                if not isinstance(row, dict):
-                    continue
-                tot_q = int(float(row.get("totalQuestions") or 0))
-                corr_q = int(float(row.get("correct") if row.get("correct") is not None else (row.get("right") or 0)))
-                incorr_q = int(float(row.get("incorrect") if row.get("incorrect") is not None else (row.get("wrong") or 0)))
-                max_m_val = _clean_number(row.get("maxMarks"), float(tot_q))
-                obt_m_val = _clean_number(max(0.0, float(row.get("obtainedMarks") or 0)), 0.0)
-                normalized_rows.append({
-                    "subject": _display_subject_name(row.get("subject") or "General"),
-                    "totalQuestions": tot_q,
-                    "correct": corr_q,
-                    "incorrect": incorr_q,
-                    "right": corr_q,
-                    "wrong": incorr_q,
-                    "obtainedMarks": obt_m_val,
-                    "maxMarks": max_m_val,
-                })
-            subject_breakdown = normalized_rows
-
-        computed_total_qs = sum(int(r.get("totalQuestions") or 0) for r in subject_breakdown)
-        computed_max_marks = sum(float(r.get("maxMarks") or 0) for r in subject_breakdown)
-
-        total_marks_raw = s_data.get("totalMarks")
-        if total_marks_raw is None or total_marks_raw == "":
-            total_marks_raw = computed_max_marks or s_data.get("totalQuestions") or computed_total_qs or 30
-        total_marks = _clean_number(total_marks_raw, 30)
-
-        total_qs_raw = s_data.get("totalQuestions") or computed_total_qs or total_marks
-        total_qs = int(float(total_qs_raw)) if str(total_qs_raw).replace(".", "", 1).isdigit() else (computed_total_qs or 30)
-
-        final_score = _clean_number(max(0.0, float(s_data.get("score") or 0)), 0)
-        pct_val = round((float(final_score) / float(total_marks)) * 100, 2) if float(total_marks) > 0 else 0
-        formatted_name = _to_title_case_name(s_data.get("studentName", ""))
+        if not subject_breakdown and isinstance(submitted_answers, dict):
+            all_q_docs = list(db.collection("questions").stream())
+            q_lookup = {q.id: {"id": q.id, **q.to_dict()} for q in all_q_docs}
+            eval_list = [q_lookup[qid] for qid in submitted_answers.keys() if qid in q_lookup]
+            if eval_list:
+                subject_breakdown = _compute_subject_breakdown(eval_list, submitted_answers)
 
         safe_result = {
             "studentId": s_data.get("studentId", student_id),
             "orgCode": org_code,
-            "schoolName": school_name,
+            "schoolName": s_data.get("schoolName"),
             "rollNumber": s_data.get("rollNumber"),
-            "studentName": formatted_name,
+            "studentName": s_data.get("studentName"),
             "studentClass": s_data.get("studentClass"),
             "stream": s_data.get("stream", ""),
             "subject": s_data.get("subject", ""),
-            "score": final_score,
-            "totalMarks": total_marks,
-            "totalQuestions": total_qs,
-            "percentage": pct_val,
-            "subjectBreakdown": subject_breakdown,
-            "examCompleted": True,
-            "organizerSignature": organizer_sig,
-            "signature": organizer_sig,
+            "score": s_data.get("score", 0),
+            "totalMarks": s_data.get("totalMarks", s_data.get("totalQuestions", 30)),
+            "totalQuestions": s_data.get("totalQuestions", s_data.get("totalMarks", 30)),
+            "percentage": s_data.get("percentage", 0),
+            "subjectBreakdown": subject_breakdown or [],
+            "examCompleted": bool(s_data.get("examCompleted", False)),
         }
         return jsonify({"status": "success", "result": safe_result}), 200
     except Exception as e:
@@ -1179,35 +1034,15 @@ def admin_get_all_data():
         return jsonify({"status": "unauthorized", "message": "🔒 Admin token required!"}), 401
     try:
         _ensure_db()
-        cfg_doc = db.collection("settings").document("portal_config").get()
-        g_cfg = cfg_doc.to_dict() if cfg_doc.exists else {}
-        q_limit = max(1, min(300, int(g_cfg.get("totalQuestions") or g_cfg.get("questionCount") or 30)))
-
-        all_questions_list = []
-        for q_doc in db.collection("questions").stream():
-            qd = q_doc.to_dict() or {}
-            qd["id"] = q_doc.id
-            qd["marks"] = _clean_number(_get_question_positive_marks(qd), 1.0)
-            all_questions_list.append(qd)
-
         orgs = []
         for doc in db.collection("organizers").stream():
             orgs.append(_sanitize_org_profile(doc.id, doc.to_dict()))
-
         students = []
         for doc in db.collection("students").stream():
-            sd = doc.to_dict() or {}
-            sd["studentName"] = _to_title_case_name(sd.get("studentName", ""))
-            paper_items, answers_map, responses_list = _build_student_answer_sheet_data(
-                sd, all_questions_list, default_q_limit=q_limit
-            )
+            sd = doc.to_dict()
             sd.pop("submittedAnswers", None)
             sd["id"] = doc.id
-            sd["questions"] = paper_items
-            sd["answers"] = answers_map
-            sd["responses"] = responses_list
             students.append(sd)
-
         return jsonify({"status": "success", "organizers": orgs, "students": students}), 200
     except Exception as e:
         return jsonify({"status": "error", "message": str(e)}), 500
@@ -1283,9 +1118,9 @@ def admin_manual_score_entry():
 
         percentage = round((score / total_marks) * 100, 2)
         db.collection("students").document(student_id).update({
-            "score": _clean_number(score, 0),
-            "totalMarks": _clean_number(total_marks, 30),
-            "totalQuestions": int(total_marks),
+            "score": score,
+            "totalMarks": total_marks,
+            "totalQuestions": total_marks,
             "percentage": percentage,
             "examCompleted": True,
             "manualEntry": True,
@@ -1307,7 +1142,6 @@ def admin_trigger_reexam():
             return jsonify({"status": "error", "message": "Missing ID"}), 400
         db.collection("students").document(student_id).update({
             "examCompleted": False,
-            "manualEntry": False,
             "examStartedAt": firestore.DELETE_FIELD,
             "score": 0,
             "percentage": 0,
@@ -1507,7 +1341,7 @@ def organizer_register():
         _ensure_db()
         data = _json_body()
         school_name = str(data.get("schoolName", "")).strip()
-        name = _to_title_case_name(data.get("name", ""))
+        name = str(data.get("name", "")).strip()
         contact = "".join(ch for ch in str(data.get("contact", "")) if ch.isdigit())
         password = str(data.get("password", "")).strip()
         pin = str(data.get("pin", "")).strip()
@@ -1535,8 +1369,6 @@ def organizer_register():
             "examMode": "",
             "upiId": "",
             "payoutUpi": "",
-            "organizerSignature": "",
-            "signature": "",
             "principalApproved": False,
             "manualSettled": False,
             "settledCashBase": 0,
@@ -1576,12 +1408,6 @@ def organizer_update_profile():
             update_fields["upiId"] = upi_val
             update_fields["payoutUpi"] = upi_val
 
-        sig_raw = data.get("organizerSignature") if "organizerSignature" in data else data.get("signature")
-        if sig_raw is not None:
-            sig_val = str(sig_raw).strip()
-            update_fields["organizerSignature"] = sig_val
-            update_fields["signature"] = sig_val
-
         perm_raw = (
             data.get("principalApproved")
             if "principalApproved" in data
@@ -1608,8 +1434,6 @@ def organizer_update_profile():
             "message": "Updated",
             "upiId": sanitized.get("upiId", ""),
             "payoutUpi": sanitized.get("payoutUpi", ""),
-            "organizerSignature": sanitized.get("organizerSignature", ""),
-            "signature": sanitized.get("signature", ""),
             "principalApproved": sanitized.get("principalApproved", False),
             "data": sanitized,
         }), 200
@@ -1634,7 +1458,6 @@ def organizer_get_students():
                 if doc.id not in seen:
                     seen.add(doc.id)
                     sd = doc.to_dict()
-                    sd["studentName"] = _to_title_case_name(sd.get("studentName", ""))
                     sd.pop("submittedAnswers", None)
                     sd["id"] = doc.id
                     students.append(sd)
@@ -1959,26 +1782,11 @@ def get_all_questions():
         return jsonify({"status": "unauthorized", "message": "🔒 Admin or organizer session required!"}), 401
     try:
         _ensure_db()
-        cls_filter = str(request.args.get("classGroup") or request.args.get("class") or "").strip().lower()
-        sub_filter = _normalize_subject_name(request.args.get("subject") or "")
-
         questions = []
         for doc in db.collection("questions").stream():
             qd = doc.to_dict() or {}
             qd["id"] = doc.id
-            qd["questionId"] = doc.id
-            qd["subject"] = _display_subject_name(qd.get("subject") or "General")
-            qd["marks"] = _clean_number(_get_question_positive_marks(qd), 1.0)
-
-            if cls_filter:
-                q_cls = str(qd.get("classGroup") or qd.get("classRange") or qd.get("targetClass") or "").strip().lower()
-                if cls_filter not in q_cls:
-                    continue
-            if sub_filter and _normalize_subject_name(qd.get("subject") or "") != sub_filter:
-                continue
-
             questions.append(qd)
-
         return jsonify({"status": "success", "questions": questions}), 200
     except Exception as e:
         return jsonify({"status": "error", "message": str(e)}), 500
@@ -1997,8 +1805,7 @@ def admin_add_question():
         opt_c = str(data.get("optionC") or "").strip()
         opt_d = str(data.get("optionD") or "").strip()
         correct_opt = str(data.get("correctOption") or "A").strip().upper()
-        pos_marks = _clean_number(_get_question_positive_marks(data), 1.0)
-        neg_marking = max(0.0, min(20.0, float(data.get("negativeMarking") or 0)))
+        neg_marking = max(0.0, min(5.0, float(data.get("negativeMarking") or 0)))
 
         if not q_text or not opt_a or not opt_b or not opt_c or not opt_d:
             return jsonify({"status": "error", "message": "Question text and all 4 options are required"}), 400
@@ -2006,7 +1813,7 @@ def admin_add_question():
             return jsonify({"status": "error", "message": "Correct option must be A, B, C, or D"}), 400
 
         cls_val = str(data.get("classGroup") or data.get("classRange") or data.get("targetClass") or "6").strip()
-        sub_val = _display_subject_name(data.get("subject") or "General")
+        sub_val = str(data.get("subject") or "").strip()
         stream_val = str(data.get("stream") or "").strip()
 
         q_payload = {
@@ -2017,7 +1824,6 @@ def admin_add_question():
             "optionC": opt_c,
             "optionD": opt_d,
             "correctOption": correct_opt,
-            "marks": pos_marks,
             "negativeMarking": neg_marking,
             "classGroup": cls_val,
             "classRange": cls_val,
@@ -2028,13 +1834,7 @@ def admin_add_question():
         }
         doc_ref = db.collection("questions").document()
         doc_ref.set(q_payload)
-        return jsonify({
-            "status": "success",
-            "id": doc_ref.id,
-            "questionId": doc_ref.id,
-            "question": {**q_payload, "id": doc_ref.id, "questionId": doc_ref.id, "createdAt": None},
-            "message": "Question added",
-        }), 200
+        return jsonify({"status": "success", "id": doc_ref.id, "message": "Question added"}), 200
     except Exception as e:
         return jsonify({"status": "error", "message": str(e)}), 500
 
