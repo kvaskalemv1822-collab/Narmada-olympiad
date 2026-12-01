@@ -1,5 +1,4 @@
 import os
-import re
 import json
 import hmac
 import time
@@ -59,8 +58,6 @@ except Exception as e:
 GOOGLE_SHEET_WEBHOOK_URL = os.environ.get("GOOGLE_SHEETS_WEBHOOK_URL", "").strip()
 ADMIN_SECRET_KEY = os.environ.get("ADMIN_SECRET_KEY", "").strip()
 _EPHEMERAL_FALLBACK_SECRET = os.urandom(32)
-_UPI_PATTERN = re.compile(r"^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9.-]{2,}$")
-_DATE_YMD_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 # ==========================================================================
 # CRYPTOGRAPHIC TOKEN & RATE LIMITING ENGINE
@@ -205,22 +202,6 @@ def _parse_bool_flag(val):
         if low in ("false", "0", "no", "pending", "unchecked", ""):
             return False
     return None
-
-
-def _normalize_exam_mode(val) -> str:
-    low = str(val or "").strip().lower()
-    if low in ("online", "offline"):
-        return low
-    return ""
-
-
-def _normalize_exam_date(val) -> str:
-    raw = str(val or "").strip()
-    if not raw:
-        return ""
-    if _DATE_YMD_PATTERN.match(raw):
-        return raw
-    return ""
 
 
 @app.after_request
@@ -435,8 +416,9 @@ def _sanitize_org_profile(org_code: str, od: dict) -> dict:
     clean.pop("pin", None)
     clean["code"] = org_code
     clean["orgCode"] = org_code
-    clean["examMode"] = _normalize_exam_mode(clean.get("examMode"))
-    clean["examDate"] = _normalize_exam_date(clean.get("examDate"))
+    clean["examMode"] = str(clean.get("examMode") or "online").strip().lower()
+    if clean["examMode"] not in ("online", "offline"):
+        clean["examMode"] = "online"
     upi_val = str(clean.get("upiId") or clean.get("payoutUpi") or "").strip()
     clean["upiId"] = upi_val
     clean["payoutUpi"] = upi_val
@@ -446,7 +428,9 @@ def _sanitize_org_profile(org_code: str, od: dict) -> dict:
 
 def _compute_org_ledger_totals(org_code: str, org_raw: dict, students: list, g_cfg: dict):
     approved = [s for s in students if s.get("paymentStatus") == "Approved" or s.get("paymentVerified") is True]
-    exam_mode = _normalize_exam_mode(org_raw.get("examMode"))
+    exam_mode = str(org_raw.get("examMode") or "online").strip().lower()
+    if exam_mode not in ("online", "offline"):
+        exam_mode = "online"
 
     online_fee = int(g_cfg.get("onlineFee", 100) or 100)
     offline_fee = int(g_cfg.get("offlineFee", 120) or 120)
@@ -622,14 +606,13 @@ def verify_school_code():
             config_doc = db.collection("settings").document("portal_config").get()
             g_cfg = config_doc.to_dict() if config_doc.exists else {}
 
-            exam_mode = _normalize_exam_mode(org_data.get("examMode"))
+            exam_mode = (org_data.get("examMode") or "online").lower()
             fee = g_cfg.get("offlineFee", 120) if exam_mode == "offline" else g_cfg.get("onlineFee", 100)
 
             return jsonify({
                 "status": "success",
                 "schoolName": org_data.get("schoolName"),
                 "examMode": exam_mode,
-                "examDate": _normalize_exam_date(org_data.get("examDate")),
                 "applicableFee": fee,
             }), 200
         return jsonify({"status": "invalid", "message": "Organizer School Code Not Found!"}), 200
@@ -785,10 +768,10 @@ def student_login():
         if org_doc.exists:
             org_d = org_doc.to_dict()
             s_data["schoolName"] = org_d.get("schoolName", org_code)
-            s_data["examMode"] = _normalize_exam_mode(org_d.get("examMode"))
+            s_data["examMode"] = (org_d.get("examMode") or "online").lower()
         else:
             s_data["schoolName"] = org_code
-            s_data["examMode"] = _normalize_exam_mode(s_data.get("examMode"))
+            s_data["examMode"] = (s_data.get("examMode") or "online").lower()
 
         s_data.pop("submittedAnswers", None)
         s_data["id"] = student_doc.id
@@ -1125,12 +1108,8 @@ def admin_manual_score_entry():
         _ensure_db()
         data = _json_body()
         student_id = str(data.get("studentId") or "").strip()
-        try:
-            score = float(data.get("score", 0))
-            total_marks = float(data.get("totalMarks", data.get("totalQuestions", 30)) or 30)
-        except (TypeError, ValueError):
-            return jsonify({"status": "error", "message": "Score and total marks must be numeric!"}), 400
-
+        score = float(data.get("score", 0))
+        total_marks = float(data.get("totalMarks", data.get("totalQuestions", 30)) or 30)
         if not student_id or total_marks <= 0 or score < 0 or score > total_marks:
             return jsonify({"status": "error", "message": "Invalid score or total marks range!"}), 400
 
@@ -1292,8 +1271,8 @@ def organizer_login():
         org_ref = db.collection("organizers").document(org_code)
         login_update = {}
         if "examMode" in data and data.get("examMode"):
-            selected_mode = _normalize_exam_mode(data.get("examMode"))
-            if selected_mode:
+            selected_mode = str(data.get("examMode")).strip().lower()
+            if selected_mode in ("online", "offline"):
                 login_update["examMode"] = selected_mode
         if login_update:
             org_ref.set(login_update, merge=True)
@@ -1384,8 +1363,7 @@ def organizer_register():
             "password": generate_password_hash(password),
             "pin": generate_password_hash(pin),
             "refCode": ref_code,
-            "examMode": "",
-            "examDate": "",
+            "examMode": "online",
             "upiId": "",
             "payoutUpi": "",
             "principalApproved": False,
@@ -1416,15 +1394,10 @@ def organizer_update_profile():
         update_fields = {}
 
         if "examMode" in data and data.get("examMode") is not None:
-            exam_mode = _normalize_exam_mode(data.get("examMode"))
+            exam_mode = str(data.get("examMode", "online")).strip().lower()
+            if exam_mode not in ("online", "offline"):
+                exam_mode = "online"
             update_fields["examMode"] = exam_mode
-
-        if "examDate" in data and data.get("examDate") is not None:
-            raw_date = str(data.get("examDate") or "").strip()
-            clean_date = _normalize_exam_date(raw_date)
-            if raw_date and not clean_date:
-                return jsonify({"status": "error", "message": "Invalid examDate format (expected YYYY-MM-DD)"}), 400
-            update_fields["examDate"] = clean_date
 
         upi_raw = data.get("upiId") if "upiId" in data else (
             data.get("payoutUpi") if "payoutUpi" in data else data.get("upi")
@@ -1460,7 +1433,6 @@ def organizer_update_profile():
             "message": "Updated",
             "upiId": sanitized.get("upiId", ""),
             "payoutUpi": sanitized.get("payoutUpi", ""),
-            "examDate": sanitized.get("examDate", ""),
             "principalApproved": sanitized.get("principalApproved", False),
             "data": sanitized,
         }), 200
@@ -1582,11 +1554,7 @@ def organizer_submit_settlement():
             return jsonify({"status": "unauthorized", "message": "🔒 Valid coordinator session required!"}), 401
 
         utr = "".join(ch for ch in str(data.get("utrNumber") or "").strip().upper() if ch.isalnum())
-        try:
-            amount = float(data.get("amount") or 0)
-        except (TypeError, ValueError):
-            amount = 0.0
-
+        amount = float(data.get("amount") or 0)
         if not utr or len(utr) < 6 or amount <= 0:
             return jsonify({"status": "error", "message": "Valid UTR number and amount required"}), 400
 
@@ -1631,12 +1599,8 @@ def organizer_request_payout():
             return jsonify({"status": "unauthorized", "message": "🔒 Valid coordinator session required!"}), 401
 
         upi_id = str(data.get("upiId") or data.get("payoutUpi") or data.get("upi") or "").strip()
-        try:
-            amount = float(data.get("amount") or 0)
-        except (TypeError, ValueError):
-            amount = 0.0
-
-        if not _UPI_PATTERN.match(upi_id) or amount <= 0:
+        amount = float(data.get("amount") or 0)
+        if "@" not in upi_id or amount <= 0:
             return jsonify({"status": "error", "message": "Valid UPI ID and amount required"}), 400
 
         org_ref = db.collection("organizers").document(org_code)
@@ -1821,6 +1785,8 @@ def get_all_questions():
         for doc in db.collection("questions").stream():
             qd = doc.to_dict() or {}
             qd["id"] = doc.id
+            qd.pop("correctOption", None)
+            qd.pop("answer", None)
             questions.append(qd)
         return jsonify({"status": "success", "questions": questions}), 200
     except Exception as e:
@@ -1840,10 +1806,7 @@ def admin_add_question():
         opt_c = str(data.get("optionC") or "").strip()
         opt_d = str(data.get("optionD") or "").strip()
         correct_opt = str(data.get("correctOption") or "A").strip().upper()
-        try:
-            neg_marking = max(0.0, min(5.0, float(data.get("negativeMarking") or 0)))
-        except (TypeError, ValueError):
-            neg_marking = 0.0
+        neg_marking = max(0.0, min(5.0, float(data.get("negativeMarking") or 0)))
 
         if not q_text or not opt_a or not opt_b or not opt_c or not opt_d:
             return jsonify({"status": "error", "message": "Question text and all 4 options are required"}), 400
