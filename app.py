@@ -168,8 +168,8 @@ def _require_organizer(requested_org_code: str = ""):
 
 def _require_student(requested_student_id: str = ""):
     token = _extract_bearer_token() or request.headers.get("X-Student-Token", "").strip()
-    body = _json_body()
     if not token and request.method == "POST":
+        body = _json_body()
         token = str(body.get("sessionToken") or "").strip()
     payload = _verify_signed_token(token)
     if not payload or payload.get("role") != "student":
