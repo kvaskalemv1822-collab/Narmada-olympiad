@@ -19,6 +19,45 @@ let isChatActivatedByClick = false;
 let autoRefreshTimer = null;
 let pendingReexamStudentId = "";
 let pendingReexamTimeout = null;
+let quotaCooldownUntil = 0;
+
+function showQuotaBanner(msg) {
+  const banner = document.getElementById("admin-quota-alert");
+  const textEl = document.getElementById("admin-quota-alert-text");
+  if (textEl && msg) {
+    textEl.textContent = msg;
+  }
+  if (banner) {
+    banner.classList.remove("hidden");
+  }
+}
+
+window.dismissAdminQuotaAlert = function () {
+  const banner = document.getElementById("admin-quota-alert");
+  if (banner) {
+    banner.classList.add("hidden");
+  }
+};
+
+function isQuotaOrRateLimit(res, data) {
+  if (res && res.status === 429) return true;
+  const combined = `${data?.status || ""} ${data?.code || ""} ${data?.error || ""} ${data?.message || ""}`.toLowerCase();
+  return combined.includes("429") || combined.includes("quota") || combined.includes("rate limit") || combined.includes("resource_exhausted");
+}
+
+function handleQuotaResponse(res, data, cooldownMs = 60000) {
+  if (!isQuotaOrRateLimit(res, data)) return false;
+  quotaCooldownUntil = Date.now() + cooldownMs;
+  const detail = data?.message || data?.error || "Too many requests / quota exceeded. Auto-sync paused for 60s.";
+  showQuotaBanner(`${detail} Showing cached data where available.`);
+  return true;
+}
+
+function isInQuotaCooldown() {
+  if (Date.now() < quotaCooldownUntil) return true;
+  quotaCooldownUntil = 0;
+  return false;
+}
 
 function loadSeenChatMap() {
   const map = new Map();
@@ -621,7 +660,7 @@ function computeOrganizerMetrics(org, onlineFeeConfig, offlineFeeConfig) {
   const isSettled = !!org.manualSettled;
 
   const allSchoolStudents = allStudentsCache.filter(
-    s => String(s.orgCode || "").trim().toUpperCase() === code
+    s => String(s.orgCode || s.schoolCode || "").trim().toUpperCase() === code
   );
   const verifiedStudents = allSchoolStudents.filter(
     s => s.paymentStatus === "Approved" || s.paymentVerified === true
@@ -672,7 +711,7 @@ function computeOrganizerMetrics(org, onlineFeeConfig, offlineFeeConfig) {
     const refOrgCode = String(refOrg.code || refOrg.orgCode || "").trim().toUpperCase();
     const refOrgVerifiedStudents = allStudentsCache.filter(
       s =>
-        String(s.orgCode || "").trim().toUpperCase() === refOrgCode &&
+        String(s.orgCode || s.schoolCode || "").trim().toUpperCase() === refOrgCode &&
         (s.paymentStatus === "Approved" || s.paymentVerified === true)
     );
     rawRefComm += int(refOrgVerifiedStudents.length * onlineFeeConfig * 0.05);
@@ -793,7 +832,7 @@ window.verifyAdminPassword = async () => {
     } else if (res.status === 401 || data?.status === "unauthorized") {
       throw new Error(data?.message || "Wrong password");
     } else if (res.status === 429 || data?.status === "rate_limited") {
-      throw new Error(data?.message || "Too many wrong attempts. Try again later.");
+      throw new Error(data?.message || "Too many wrong attempts (429). Try again later.");
     } else {
       throw new Error(data?.message || `Server responded with HTTP ${res.status}`);
     }
@@ -851,58 +890,73 @@ function triggerGrandWelcome() {
   }, 1000);
 }
 
+function applyPortalConfigToUi(config) {
+  if (!config || typeof config !== "object") return;
+  centralPortalConfig = config;
+
+  if (document.getElementById("cfg-online-fee")) {
+    document.getElementById("cfg-online-fee").value = config.onlineFee ?? 100;
+  }
+  if (document.getElementById("cfg-offline-fee")) {
+    document.getElementById("cfg-offline-fee").value = config.offlineFee ?? 120;
+  }
+  if (document.getElementById("cfg-total-questions")) {
+    document.getElementById("cfg-total-questions").value =
+      config.totalQuestions || config.questionCount || 30;
+  }
+  if (document.getElementById("cfg-exam-duration")) {
+    document.getElementById("cfg-exam-duration").value =
+      config.examDurationMinutes || config.paperTimeLimit || 30;
+  }
+  if (document.getElementById("cfg-reg-active")) {
+    document.getElementById("cfg-reg-active").checked = !!config.isRegistrationOpen;
+  }
+  if (document.getElementById("cfg-exam-active")) {
+    document.getElementById("cfg-exam-active").checked = !!config.isExamActive;
+  }
+  if (document.getElementById("cfg-result-allowed")) {
+    document.getElementById("cfg-result-allowed").checked = !!config.isResultDeclared;
+  }
+  if (document.getElementById("admin-broadcast-input")) {
+    document.getElementById("admin-broadcast-input").value = config.broadcastNotice || "";
+  }
+}
+
+window.refreshCentralDashboardData = function () {
+  quotaCooldownUntil = 0;
+  window.dismissAdminQuotaAlert();
+  fetchAllCentralData(true);
+  fetchAdminSupportTickets(false);
+};
+
 function initializeCentralPanelData() {
   if (!adminToken) return;
+  setupSmartSwitchesExclusiveRule();
 
   fetch(`${SERVER_URL}/api/portal/config`)
-    .then(res => res.json())
+    .then(async res => {
+      const data = await res.json().catch(() => ({}));
+      if (handleQuotaResponse(res, data)) return null;
+      return data;
+    })
     .then(data => {
       if (data && data.status === "success") {
-        const config = data.config || {};
-        centralPortalConfig = config;
-
-        if (document.getElementById("cfg-online-fee")) {
-          document.getElementById("cfg-online-fee").value = config.onlineFee ?? 100;
-        }
-        if (document.getElementById("cfg-offline-fee")) {
-          document.getElementById("cfg-offline-fee").value = config.offlineFee ?? 120;
-        }
-        if (document.getElementById("cfg-total-questions")) {
-          document.getElementById("cfg-total-questions").value =
-            config.totalQuestions || config.questionCount || 30;
-        }
-        if (document.getElementById("cfg-exam-duration")) {
-          document.getElementById("cfg-exam-duration").value =
-            config.examDurationMinutes || config.paperTimeLimit || 30;
-        }
-        if (document.getElementById("cfg-reg-active")) {
-          document.getElementById("cfg-reg-active").checked = !!config.isRegistrationOpen;
-        }
-        if (document.getElementById("cfg-exam-active")) {
-          document.getElementById("cfg-exam-active").checked = !!config.isExamActive;
-        }
-        if (document.getElementById("cfg-result-allowed")) {
-          document.getElementById("cfg-result-allowed").checked = !!config.isResultDeclared;
-        }
-        if (document.getElementById("admin-broadcast-input")) {
-          document.getElementById("admin-broadcast-input").value = config.broadcastNotice || "";
-        }
-
-        setupSmartSwitchesExclusiveRule();
-        fetchAllCentralData();
-        fetchAdminSupportTickets(true);
-
-        if (!autoRefreshTimer) {
-          autoRefreshTimer = setInterval(() => {
-            if (adminToken) {
-              fetchAllCentralData();
-              fetchAdminSupportTickets(true);
-            }
-          }, 12000);
-        }
+        applyPortalConfigToUi(data.config || {});
       }
+      fetchAllCentralData(false);
+      fetchAdminSupportTickets(true);
     })
-    .catch(() => {});
+    .catch(() => {
+      fetchAllCentralData(false);
+    });
+
+  if (!autoRefreshTimer) {
+    autoRefreshTimer = setInterval(() => {
+      if (adminToken && !isInQuotaCooldown()) {
+        fetchAllCentralData(false);
+      }
+    }, 25000);
+  }
 }
 
 function setupSmartSwitchesExclusiveRule() {
@@ -974,7 +1028,9 @@ window.saveGlobalConfig = async () => {
         window.logoutAdminSession();
         return null;
       }
-      return res.json();
+      const data = await res.json().catch(() => ({}));
+      if (handleQuotaResponse(res, data)) return null;
+      return data;
     })
     .then(data => {
       if (!data) return;
@@ -1003,41 +1059,57 @@ window.saveGlobalConfig = async () => {
     .catch(() => alert("❌ Network error while saving config."));
 };
 
-function fetchAllCentralData() {
-  if (!adminToken) return;
+function extractOrganizersArray(payload) {
+  if (!payload || typeof payload !== "object") return [];
+  if (Array.isArray(payload.organizers)) return payload.organizers;
+  if (Array.isArray(payload.data?.organizers)) return payload.data.organizers;
+  if (Array.isArray(payload.records?.organizers)) return payload.records.organizers;
+  return [];
+}
 
-  Promise.all([
-    fetch(`${SERVER_URL}/api/admin/all_data`, {
-      method: "POST",
-      headers: getAdminHeaders(true),
-      body: JSON.stringify({})
-    }).then(res => {
+function extractStudentsArray(payload) {
+  if (!payload || typeof payload !== "object") return [];
+  if (Array.isArray(payload.students)) return payload.students;
+  if (Array.isArray(payload.data?.students)) return payload.data.students;
+  if (Array.isArray(payload.records?.students)) return payload.records.students;
+  return [];
+}
+
+function fetchAllCentralData(force = false) {
+  if (!adminToken) return;
+  if (!force && isInQuotaCooldown()) {
+    renderMergedOrganizersTable();
+    renderNvmsCollectionLedger();
+    populateSchoolDropdowns();
+    loadSchoolRankings();
+    loadSchoolStudentLedger();
+    return;
+  }
+
+  fetch(`${SERVER_URL}/api/admin/all_data`, {
+    method: "POST",
+    headers: getAdminHeaders(true),
+    body: JSON.stringify({})
+  })
+    .then(async res => {
       if (res.status === 401) {
         window.logoutAdminSession();
         return null;
       }
-      return res.json();
-    }),
-    fetch(`${SERVER_URL}/api/admin/financial_requests`, {
-      method: "GET",
-      headers: getAdminHeaders(false)
-    }).then(res => {
-      if (res.status === 401) {
-        window.logoutAdminSession();
-        return null;
-      }
-      return res.json();
+      const data = await res.json().catch(() => ({}));
+      if (handleQuotaResponse(res, data)) return null;
+      return data;
     })
-  ])
-    .then(([data1, data2]) => {
-      if (!data1 && !data2) return;
+    .then(data1 => {
       if (data1 && data1.status === "success") {
-        allOrganizersCache = Array.isArray(data1.organizers) ? data1.organizers : [];
-        allStudentsCache = Array.isArray(data1.students) ? data1.students : [];
-      }
-      if (data2 && data2.status === "success") {
-        pendingSettlementsCache = Array.isArray(data2.settlements) ? data2.settlements : [];
-        pendingPayoutsCache = Array.isArray(data2.payouts) ? data2.payouts : [];
+        const parsedOrgs = extractOrganizersArray(data1);
+        const parsedStudents = extractStudentsArray(data1);
+        if (parsedOrgs.length > 0 || allOrganizersCache.length === 0) {
+          allOrganizersCache = parsedOrgs;
+        }
+        if (parsedStudents.length > 0 || allStudentsCache.length === 0) {
+          allStudentsCache = parsedStudents;
+        }
       }
 
       renderMergedOrganizersTable();
@@ -1045,17 +1117,48 @@ function fetchAllCentralData() {
       populateSchoolDropdowns();
       loadSchoolRankings();
       loadSchoolStudentLedger();
+
+      if (isInQuotaCooldown()) return null;
+
+      return fetch(`${SERVER_URL}/api/admin/financial_requests`, {
+        method: "GET",
+        headers: getAdminHeaders(false)
+      }).then(async res2 => {
+        if (res2.status === 401) {
+          window.logoutAdminSession();
+          return null;
+        }
+        const data2 = await res2.json().catch(() => ({}));
+        if (handleQuotaResponse(res2, data2)) return null;
+        return data2;
+      });
     })
-    .catch(() => {});
+    .then(data2 => {
+      if (data2 && data2.status === "success") {
+        pendingSettlementsCache = Array.isArray(data2.settlements) ? data2.settlements : [];
+        pendingPayoutsCache = Array.isArray(data2.payouts) ? data2.payouts : [];
+        renderMergedOrganizersTable();
+        renderNvmsCollectionLedger();
+      }
+    })
+    .catch(() => {
+      renderMergedOrganizersTable();
+    });
 }
 
 function renderMergedOrganizersTable() {
   const tbody = document.getElementById("admin-organizers-rows");
+  const countBadge = document.getElementById("admin-org-count-badge");
+  if (countBadge) {
+    countBadge.textContent = `Organizers: ${allOrganizersCache.length}`;
+  }
   if (!tbody) return;
 
   if (!allOrganizersCache.length) {
-    tbody.innerHTML =
-      "<tr><td colspan='8' style='text-align:center; color:#64748b; padding:15px;'>No organizers registered yet.</td></tr>";
+    const emptyMsg = isInQuotaCooldown()
+      ? "⚠️ 429 Quota limit reached — no cached organizers yet. Click 'SYNC ORGANIZERS' after a moment."
+      : "No organizers registered yet.";
+    tbody.innerHTML = `<tr><td colspan='8' style='text-align:center; color:#94a3b8; padding:15px;'>${escapeHtml(emptyMsg)}</td></tr>`;
     return;
   }
 
@@ -1065,7 +1168,7 @@ function renderMergedOrganizersTable() {
 
   allOrganizersCache.forEach(org => {
     const m = computeOrganizerMetrics(org, onlineFeeConfig, offlineFeeConfig);
-    const code = m.code;
+    const code = m.code || String(org.code || org.orgCode || org.id || "").trim().toUpperCase();
     const examDateStr = getOrganizerExamDate(org);
     const unreadCount = getOrgUnreadCount(code);
     const hasUnreadMsg = unreadCount > 0;
@@ -1159,7 +1262,7 @@ function renderMergedOrganizersTable() {
     tbody.innerHTML += `
       <tr style="border-bottom:1px solid #1e293b; ${!principalOk ? "background:rgba(244,63,94,0.04);" : ""}">
         <td style="padding:10px;">
-          <code class="${codeClass}" style="font-size:13px;">${escapeHtml(code)}</code><br>
+          <code class="${codeClass}" style="font-size:13px;">${escapeHtml(code || "--")}</code><br>
           ${principalBadge}<br>
           <span style="font-size:12px; color:#cbd5e1; font-weight:600;">${escapeHtml(org.schoolName || "School")}</span><br>
           ${modeDisplay}
@@ -1230,7 +1333,7 @@ function renderNvmsCollectionLedger() {
     s =>
       (s.paymentStatus === "Approved" || s.paymentVerified === true) &&
       String(s.paymentMode || "online").toLowerCase() === "online" &&
-      !knownCodes.has(String(s.orgCode || "").trim().toUpperCase())
+      !knownCodes.has(String(s.orgCode || s.schoolCode || "").trim().toUpperCase())
   );
 
   if (unmappedOnlineStudents.length > 0) {
@@ -1299,57 +1402,32 @@ function buildMessageKey(msg, idx = 0) {
   );
 }
 
-async function inspectTicketsForUnread(tickets) {
+function deriveUnreadFromTicketSummary(tickets) {
   let anyChanged = false;
-
-  for (const t of tickets) {
+  tickets.forEach(t => {
     const tid = String(t.ticketId || t.id || "").trim();
     const orgCode = extractTicketOrgCode(t);
-    if (!tid || !orgCode) continue;
+    if (!tid || !orgCode) return;
 
     if (isChatActivatedByClick && tid === activeTicketId) {
       if (clearOrgUnread(orgCode)) anyChanged = true;
-      continue;
+      return;
     }
 
-    try {
-      const res = await fetch(`${SERVER_URL}/api/admin/query_messages?ticketId=${encodeURIComponent(tid)}`, {
-        method: "GET",
-        headers: getAdminHeaders(false)
-      });
-      if (!res.ok) continue;
-      const data = await res.json().catch(() => null);
-      const msgs = Array.isArray(data?.messages) ? data.messages : [];
-      if (!msgs.length) {
-        if (setOrgUnreadCount(orgCode, 0)) anyChanged = true;
-        continue;
-      }
+    const lastKey = String(t.lastMessageId || t.lastMessage || t.updatedAt || "").trim();
+    const seenKey = readTicketLatestMsgKey.get(tid) || "";
+    const lastFromAdmin =
+      typeof t.lastMessageIsAdmin === "boolean"
+        ? t.lastMessageIsAdmin
+        : String(t.lastSenderRole || t.lastSender || "").toLowerCase().includes("admin");
 
-      const lastIdx = msgs.length - 1;
-      const lastMsg = msgs[lastIdx];
-      const latestKey = buildMessageKey(lastMsg, lastIdx);
-      const seenKey = readTicketLatestMsgKey.get(tid) || "";
-
-      if (!isIncomingCoordinatorMsg(lastMsg)) {
-        saveSeenChatKey(tid, latestKey);
-        if (setOrgUnreadCount(orgCode, 0)) anyChanged = true;
-      } else if (latestKey === seenKey) {
-        if (setOrgUnreadCount(orgCode, 0)) anyChanged = true;
-      } else {
-        let trailingIncoming = 0;
-        for (let i = lastIdx; i >= 0; i--) {
-          const k = buildMessageKey(msgs[i], i);
-          if (k === seenKey || !isIncomingCoordinatorMsg(msgs[i])) {
-            break;
-          }
-          trailingIncoming += 1;
-        }
-        if (setOrgUnreadCount(orgCode, Math.max(1, trailingIncoming))) {
-          anyChanged = true;
-        }
-      }
-    } catch (_) {}
-  }
+    if (lastFromAdmin || (lastKey && lastKey === seenKey)) {
+      if (setOrgUnreadCount(orgCode, 0)) anyChanged = true;
+    } else if (lastKey && lastKey !== seenKey) {
+      const serverUnread = int(t.unreadCount || t.unread || 1);
+      if (setOrgUnreadCount(orgCode, Math.max(1, serverUnread))) anyChanged = true;
+    }
+  });
 
   if (anyChanged) {
     renderMergedOrganizersTable();
@@ -1373,7 +1451,7 @@ function populateSupportTicketSelect(tickets) {
   });
   selectEl.innerHTML = opts;
 
-  inspectTicketsForUnread(tickets);
+  deriveUnreadFromTicketSummary(tickets);
 }
 
 window.openOrganizerChat = function (orgCode) {
@@ -1394,45 +1472,49 @@ window.openOrganizerChat = function (orgCode) {
     bannerEl.innerHTML = `Active Chat Target: <strong>${escapeHtml(normalizedCode)}</strong>`;
   }
 
-  fetch(`${SERVER_URL}/api/admin/queries`, {
-    method: "GET",
-    headers: getAdminHeaders(false)
-  })
-    .then(async res => {
-      if (res.status === 401) {
-        window.logoutAdminSession();
-        return null;
-      }
-      return res.json();
+  if (!isInQuotaCooldown()) {
+    fetch(`${SERVER_URL}/api/admin/queries`, {
+      method: "GET",
+      headers: getAdminHeaders(false)
     })
-    .then(data => {
-      if (!data || data.status !== "success") return;
-      supportTicketsCache = Array.isArray(data.queries) ? data.queries : [];
-      populateSupportTicketSelect(supportTicketsCache);
-
-      const matchedTicket = supportTicketsCache.find(t => {
-        const tOrg = extractTicketOrgCode(t);
-        const tId = String(t.ticketId || t.id || "").trim().toUpperCase();
-        return tOrg === normalizedCode || tId.includes(normalizedCode);
-      });
-
-      if (matchedTicket) {
-        const tid = String(matchedTicket.ticketId || matchedTicket.id || "").trim();
-        if (selectEl) selectEl.value = tid;
-        activeTicketId = tid;
-        if (clearOrgUnread(normalizedCode)) {
-          renderMergedOrganizersTable();
+      .then(async res => {
+        if (res.status === 401) {
+          window.logoutAdminSession();
+          return null;
         }
-        fetchAdminTicketMessages(tid);
-      } else {
-        activeTicketId = `TICKET_${normalizedCode}`;
-        if (selectEl) selectEl.value = "";
-        if (msgBox) {
-          msgBox.innerHTML = `<p style="color:#cbd5e1; font-size:12px; text-align:center;">Chat active for <strong>${escapeHtml(normalizedCode)}</strong>. Type a message below to start.</p>`;
+        const data = await res.json().catch(() => ({}));
+        if (handleQuotaResponse(res, data)) return null;
+        return data;
+      })
+      .then(data => {
+        if (!data || data.status !== "success") return;
+        supportTicketsCache = Array.isArray(data.queries) ? data.queries : [];
+        populateSupportTicketSelect(supportTicketsCache);
+
+        const matchedTicket = supportTicketsCache.find(t => {
+          const tOrg = extractTicketOrgCode(t);
+          const tId = String(t.ticketId || t.id || "").trim().toUpperCase();
+          return tOrg === normalizedCode || tId.includes(normalizedCode);
+        });
+
+        if (matchedTicket) {
+          const tid = String(matchedTicket.ticketId || matchedTicket.id || "").trim();
+          if (selectEl) selectEl.value = tid;
+          activeTicketId = tid;
+          if (clearOrgUnread(normalizedCode)) {
+            renderMergedOrganizersTable();
+          }
+          fetchAdminTicketMessages(tid);
+        } else {
+          activeTicketId = `TICKET_${normalizedCode}`;
+          if (selectEl) selectEl.value = "";
+          if (msgBox) {
+            msgBox.innerHTML = `<p style="color:#cbd5e1; font-size:12px; text-align:center;">Chat active for <strong>${escapeHtml(normalizedCode)}</strong>. Type a message below to start.</p>`;
+          }
         }
-      }
-    })
-    .catch(() => {});
+      })
+      .catch(() => {});
+  }
 
   const chatSection = document.getElementById("support-chat-section");
   if (chatSection) {
@@ -1444,7 +1526,7 @@ window.openOrganizerChat = function (orgCode) {
 };
 
 window.fetchAdminSupportTickets = function (silentBackground = false) {
-  if (!adminToken) return;
+  if (!adminToken || isInQuotaCooldown()) return;
   const selectEl = document.getElementById("admin-chat-ticket-select");
   const msgBox = document.getElementById("admin-chat-messages");
   if (!selectEl || !msgBox) return;
@@ -1458,7 +1540,9 @@ window.fetchAdminSupportTickets = function (silentBackground = false) {
         window.logoutAdminSession();
         return null;
       }
-      return res.json();
+      const data = await res.json().catch(() => ({}));
+      if (handleQuotaResponse(res, data)) return null;
+      return data;
     })
     .then(data => {
       if (!data || data.status !== "success") return;
@@ -1499,7 +1583,7 @@ window.onAdminTicketChange = function () {
 };
 
 function fetchAdminTicketMessages(ticketId) {
-  if (!adminToken || !ticketId || !isChatActivatedByClick) return;
+  if (!adminToken || !ticketId || !isChatActivatedByClick || isInQuotaCooldown()) return;
   const msgBox = document.getElementById("admin-chat-messages");
   if (!msgBox) return;
 
@@ -1512,7 +1596,9 @@ function fetchAdminTicketMessages(ticketId) {
         window.logoutAdminSession();
         return null;
       }
-      return res.json();
+      const data = await res.json().catch(() => ({}));
+      if (handleQuotaResponse(res, data)) return null;
+      return data;
     })
     .then(data => {
       if (!data || data.status !== "success") return;
@@ -1617,7 +1703,11 @@ window.sendAdminChatReply = async function () {
         return;
       }
       if (res.status === 404 || res.status === 405) continue;
-      const d = await res.json().catch(() => null);
+      const d = await res.json().catch(() => ({}));
+      if (handleQuotaResponse(res, d)) {
+        lastErr = d?.message || "429 Quota limit reached.";
+        break;
+      }
       if (res.ok && d && d.status === "success") {
         delivered = true;
         resultData = d;
@@ -1666,13 +1756,15 @@ window.approveOrganizerSettlement = function (orgCode, requestId) {
         window.logoutAdminSession();
         return null;
       }
-      return res.json();
+      const data = await res.json().catch(() => ({}));
+      if (handleQuotaResponse(res, data)) return null;
+      return data;
     })
     .then(data => {
       if (!data) return;
       if (data.status === "success") {
         alert("✅ Settlement approved!");
-        fetchAllCentralData();
+        fetchAllCentralData(true);
       } else {
         alert("❌ " + (data.message || "Settlement failed."));
       }
@@ -1699,14 +1791,16 @@ window.completeOrganizerPayout = function (payoutId, orgCode, rawRefComm) {
         window.logoutAdminSession();
         return null;
       }
-      return res.json();
+      const data = await res.json().catch(() => ({}));
+      if (handleQuotaResponse(res, data)) return null;
+      return data;
     })
     .then(data => {
       if (!data) return;
       if (data.status === "success") {
         setLocalRefSettledBase(code, int(rawRefComm));
         alert("✅ Referral payout marked completed!");
-        fetchAllCentralData();
+        fetchAllCentralData(true);
       } else {
         alert("❌ " + (data.message || "Payout completion failed."));
       }
@@ -1732,13 +1826,15 @@ window.approveStudentPayment = function (studentId) {
         window.logoutAdminSession();
         return null;
       }
-      return res.json();
+      const data = await res.json().catch(() => ({}));
+      if (handleQuotaResponse(res, data)) return null;
+      return data;
     })
     .then(data => {
       if (!data) return;
       if (data.status === "success") {
         alert("✅ NVMSO online payment approved!");
-        fetchAllCentralData();
+        fetchAllCentralData(true);
       } else {
         alert("❌ " + (data.message || "Approval failed."));
       }
@@ -1793,14 +1889,16 @@ window.saveManualScore = function () {
         window.logoutAdminSession();
         return null;
       }
-      return res.json();
+      const data = await res.json().catch(() => ({}));
+      if (handleQuotaResponse(res, data)) return null;
+      return data;
     })
     .then(data => {
       if (!data) return;
       if (data.status === "success") {
         window.closeManualScoreModal();
         alert("✅ Manual score saved!");
-        fetchAllCentralData();
+        fetchAllCentralData(true);
       } else {
         alert("❌ " + (data.message || "Failed to save score."));
       }
@@ -1831,13 +1929,15 @@ window.autoScoreStudent = function (studentId) {
         window.logoutAdminSession();
         return null;
       }
-      return res.json();
+      const data = await res.json().catch(() => ({}));
+      if (handleQuotaResponse(res, data)) return null;
+      return data;
     })
     .then(data => {
       if (!data) return;
       if (data.status === "success") {
         alert("⚡ Auto score synced for online exam!");
-        fetchAllCentralData();
+        fetchAllCentralData(true);
       } else {
         alert("❌ " + (data.message || "Failed to auto score."));
       }
@@ -1874,13 +1974,15 @@ window.triggerStudentReexam = function (studentId) {
         window.logoutAdminSession();
         return null;
       }
-      return res.json();
+      const data = await res.json().catch(() => ({}));
+      if (handleQuotaResponse(res, data)) return null;
+      return data;
     })
     .then(data => {
       if (!data) return;
       if (data.status === "success") {
         alert("✅ Re-Exam enabled for student!");
-        fetchAllCentralData();
+        fetchAllCentralData(true);
       } else {
         alert("❌ " + (data.message || "Failed to trigger Re-Exam."));
       }
