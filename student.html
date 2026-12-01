@@ -71,21 +71,13 @@
           </div>
         </div>
 
-        <div id="senior-stream-container" class="grid-2 hidden">
+        <div id="senior-stream-container" class="hidden">
           <div class="form-group" id="stream-group">
             <label for="std-stream">Academic Stream (Class 11–12):</label>
             <select id="std-stream" onchange="handleStreamChange(this.value)">
+              <option value="">-- Select Stream --</option>
               <option value="Maths">Maths</option>
               <option value="Biology">Biology</option>
-            </select>
-          </div>
-          <div class="form-group" id="subject-group">
-            <label for="std-subject">Subject Set:</label>
-            <select id="std-subject">
-              <option value="Mathematics">Mathematics</option>
-              <option value="Physics">Physics</option>
-              <option value="Chemistry">Chemistry</option>
-              <option value="Reasoning">Reasoning</option>
             </select>
           </div>
         </div>
@@ -236,6 +228,6 @@
 
 </div>
 
-<script src="student.js?v=29"></script>
+<script src="student.js?v=30"></script>
 </body>
 </html>
