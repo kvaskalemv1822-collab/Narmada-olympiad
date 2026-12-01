@@ -7,6 +7,7 @@ let portalConfig = {};
 let autoRefreshTimer = null;
 let lastSeenChatMessageKey = "";
 let unreadSupportCount = 0;
+let userPrincipalOverride = null; // null | true | false
 
 function escapeHtml(str) {
   return String(str ?? "")
@@ -51,11 +52,11 @@ function getOrgHeaders(includeJson = true) {
   return headers;
 }
 
-function normalizeMode(mode, fallbackMode = "online") {
+function normalizeMode(mode, fallbackMode = "") {
   const m = String(mode ?? "").trim().toLowerCase();
   if (m === "offline" || m === "online") return m;
   const fb = String(fallbackMode ?? "").trim().toLowerCase();
-  return fb === "offline" || fb === "online" ? fb : "online";
+  return fb === "offline" || fb === "online" ? fb : "";
 }
 
 function parseBoolFlag(val, fallback = false) {
@@ -63,8 +64,8 @@ function parseBoolFlag(val, fallback = false) {
   if (typeof val === "number") return val !== 0;
   if (typeof val === "string") {
     const low = val.trim().toLowerCase();
-    if (["true", "1", "yes", "verified", "approved"].includes(low)) return true;
-    if (["false", "0", "no", "unverified", "pending"].includes(low)) return false;
+    if (["true", "1", "yes", "verified", "approved", "checked"].includes(low)) return true;
+    if (["false", "0", "no", "unverified", "pending", "unchecked"].includes(low)) return false;
   }
   return fallback;
 }
@@ -190,16 +191,19 @@ function syncUpiInputs(upiVal, forceOverwrite = false) {
 }
 
 function syncPrincipalUi(approved) {
-  const flag = !!approved;
+  const effectiveFlag =
+    userPrincipalOverride !== null ? !!userPrincipalOverride : !!approved;
   const permChk = document.getElementById("principal-perm-checkbox");
   const statusBadge = document.getElementById("principal-verification-status");
 
-  if (permChk && document.activeElement !== permChk) {
-    permChk.checked = flag;
+  if (permChk) {
+    permChk.checked = effectiveFlag;
   }
   if (statusBadge) {
-    statusBadge.textContent = flag ? "✅ Principal Verified" : "⏳ Pending Principal Verification";
-    statusBadge.style.color = flag ? "#4ade80" : "#facc15";
+    statusBadge.textContent = effectiveFlag
+      ? "✅ Principal Verified (Registration Allowed)"
+      : "🔒 Unchecked (Registration Locked)";
+    statusBadge.style.color = effectiveFlag ? "#4ade80" : "#f87171";
   }
 }
 
@@ -316,13 +320,13 @@ function mergeServerOrgProfile(serverOrg, fallbackCode) {
     .trim()
     .toUpperCase();
   const localUpi = codeKey ? (localStorage.getItem(`nvmso_org_upi_${codeKey}`) || "").trim() : "";
-  const localMode = codeKey ? (localStorage.getItem(`nvmso_org_mode_${codeKey}`) || "").trim() : "";
+  const localMode = codeKey ? normalizeMode(localStorage.getItem(`nvmso_org_mode_${codeKey}`) || "") : "";
   const localPrincipalRaw = codeKey ? localStorage.getItem(`nvmso_org_principal_${codeKey}`) : null;
   const localExamDate = codeKey ? (localStorage.getItem(`nvmso_org_exam_date_${codeKey}`) || "").trim() : "";
 
   const resolvedMode = normalizeMode(
-    serverOrg?.examMode,
-    currentOrg?.examMode || localMode || "online"
+    serverOrg?.examMode ?? serverOrg?.exam_mode ?? serverOrg?.mode,
+    currentOrg?.examMode || localMode || ""
   );
 
   const serverUpi = String(serverOrg?.upiId || serverOrg?.payoutUpi || "").trim();
@@ -333,20 +337,25 @@ function mergeServerOrgProfile(serverOrg, fallbackCode) {
     serverOrg &&
     (serverOrg.principalApproved !== undefined ||
       serverOrg.principal_approved !== undefined ||
-      serverOrg.principalVerified !== undefined);
+      serverOrg.principalVerified !== undefined ||
+      serverOrg.principal_verified !== undefined);
 
-  const resolvedPrincipal = hasServerPrincipal
-    ? parseBoolFlag(
-        serverOrg.principalApproved ??
-          serverOrg.principal_approved ??
-          serverOrg.principalVerified,
-        false
-      )
-    : currentOrg?.principalApproved !== undefined
-    ? !!currentOrg.principalApproved
-    : localPrincipalRaw !== null
-    ? localPrincipalRaw === "true"
-    : false;
+  let resolvedPrincipal = false;
+  if (userPrincipalOverride !== null) {
+    resolvedPrincipal = !!userPrincipalOverride;
+  } else if (hasServerPrincipal) {
+    resolvedPrincipal = parseBoolFlag(
+      serverOrg.principalApproved ??
+        serverOrg.principal_approved ??
+        serverOrg.principalVerified ??
+        serverOrg.principal_verified,
+      false
+    );
+  } else if (currentOrg?.principalApproved !== undefined) {
+    resolvedPrincipal = !!currentOrg.principalApproved;
+  } else if (localPrincipalRaw !== null) {
+    resolvedPrincipal = localPrincipalRaw === "true";
+  }
 
   const resolvedExamDate = toIsoDateOnly(
     serverOrg?.examDate ||
@@ -359,10 +368,8 @@ function mergeServerOrgProfile(serverOrg, fallbackCode) {
   if (codeKey && resolvedUpi) {
     localStorage.setItem(`nvmso_org_upi_${codeKey}`, resolvedUpi);
   }
-  if (codeKey && resolvedMode) {
-    localStorage.setItem(`nvmso_org_mode_${codeKey}`, resolvedMode);
-  }
   if (codeKey) {
+    localStorage.setItem(`nvmso_org_mode_${codeKey}`, resolvedMode);
     localStorage.setItem(`nvmso_org_principal_${codeKey}`, String(resolvedPrincipal));
   }
   if (codeKey && resolvedExamDate) {
@@ -389,6 +396,7 @@ function handleUnauthorizedSession() {
   }
   orgToken = "";
   currentOrg = null;
+  userPrincipalOverride = null;
   sessionStorage.removeItem(ORG_TOKEN_KEY);
   localStorage.removeItem("nvmso_org_code");
   localStorage.removeItem("nvmso_org_pass");
@@ -557,11 +565,28 @@ function applyPortalFeeLabels() {
   const activeMode = normalizeMode(
     currentOrg?.examMode ||
     document.getElementById("org-exam-mode-select")?.value ||
-    "online"
+    ""
   );
   const feeEl = document.getElementById("current-applicable-fee");
-  if (feeEl) {
-    feeEl.textContent = activeMode === "offline" ? offlineFee : onlineFee;
+  const modeStatusEl = document.getElementById("org-mode-status-text");
+
+  if (!activeMode) {
+    if (feeEl) feeEl.textContent = "--";
+    if (modeStatusEl) {
+      modeStatusEl.textContent = "Mode not selected yet. Please choose Online or Offline mode.";
+      modeStatusEl.style.color = "#facc15";
+    }
+  } else {
+    if (feeEl) {
+      feeEl.textContent = activeMode === "offline" ? offlineFee : onlineFee;
+    }
+    if (modeStatusEl) {
+      modeStatusEl.textContent =
+        activeMode === "offline"
+          ? `Selected Mode: Offline Desk Mode (₹${offlineFee} / student)`
+          : `Selected Mode: Online Mode (₹${onlineFee} / student)`;
+      modeStatusEl.style.color = "#4ade80";
+    }
   }
 
   const baseNote = document.getElementById("commission-base-note");
@@ -622,6 +647,7 @@ window.logoutOrganizerSession = function () {
   }
   orgToken = "";
   currentOrg = null;
+  userPrincipalOverride = null;
   unreadSupportCount = 0;
   lastSeenChatMessageKey = "";
   updateChatSupportBlinkState();
@@ -654,6 +680,7 @@ window.verifyOrgLogin = async () => {
       if (orgToken) {
         sessionStorage.setItem(ORG_TOKEN_KEY, orgToken);
       }
+      userPrincipalOverride = null;
       currentOrg = mergeServerOrgProfile(d, code);
       localStorage.setItem("nvmso_org_code", code);
       localStorage.removeItem("nvmso_org_pass");
@@ -807,6 +834,8 @@ function saveOrganizerProfileChanges(overrides = {}, onSuccess = null, onError =
   const principalFlag =
     overrides.principalApproved !== undefined
       ? !!overrides.principalApproved
+      : userPrincipalOverride !== null
+      ? !!userPrincipalOverride
       : !!currentOrg.principalApproved;
   const examDateVal =
     overrides.examDate !== undefined ? toIsoDateOnly(overrides.examDate) : toIsoDateOnly(currentOrg.examDate);
@@ -837,11 +866,33 @@ function saveOrganizerProfileChanges(overrides = {}, onSuccess = null, onError =
       if (!data) return;
       if (data && data.status === "success") {
         const respData = data.data || data.organizer || {};
-        const confirmedMode = normalizeMode(respData.examMode, cleanMode);
-        const confirmedPrincipal = parseBoolFlag(
-          respData.principalApproved ?? respData.principal_approved ?? respData.principalVerified,
-          principalFlag
-        );
+        const hasRespMode =
+          respData.examMode !== undefined ||
+          respData.exam_mode !== undefined ||
+          respData.mode !== undefined;
+        const confirmedMode = hasRespMode
+          ? normalizeMode(respData.examMode ?? respData.exam_mode ?? respData.mode, cleanMode)
+          : cleanMode;
+
+        const hasRespPrincipal =
+          respData.principalApproved !== undefined ||
+          respData.principal_approved !== undefined ||
+          respData.principalVerified !== undefined ||
+          respData.principal_verified !== undefined;
+
+        const confirmedPrincipal =
+          userPrincipalOverride !== null
+            ? !!userPrincipalOverride
+            : hasRespPrincipal
+            ? parseBoolFlag(
+                respData.principalApproved ??
+                  respData.principal_approved ??
+                  respData.principalVerified ??
+                  respData.principal_verified,
+                principalFlag
+              )
+            : principalFlag;
+
         const confirmedDate = toIsoDateOnly(
           respData.examDate ?? respData.exam_date ?? respData.scheduledExamDate ?? examDateVal
         );
@@ -887,13 +938,23 @@ window.updateExamMode = function (val) {
 
   const orgCodeKey = getOrgCodeUpper();
   const previousMode = normalizeMode(currentOrg.examMode);
-  const cleanMode = normalizeMode(val, previousMode);
+  const cleanMode = normalizeMode(val);
+  const modeSelect = document.getElementById("org-exam-mode-select");
+
+  if (!cleanMode) {
+    currentOrg.examMode = "";
+    if (orgCodeKey) {
+      localStorage.setItem(`nvmso_org_mode_${orgCodeKey}`, "");
+    }
+    if (modeSelect) modeSelect.value = "";
+    applyPortalFeeLabels();
+    return;
+  }
 
   currentOrg.examMode = cleanMode;
   if (orgCodeKey) {
     localStorage.setItem(`nvmso_org_mode_${orgCodeKey}`, cleanMode);
   }
-  const modeSelect = document.getElementById("org-exam-mode-select");
   if (modeSelect) modeSelect.value = cleanMode;
   applyPortalFeeLabels();
 
@@ -955,9 +1016,11 @@ window.togglePrincipalPermission = function (isChecked) {
   }
 
   const orgCodeKey = getOrgCodeUpper();
+  const prevOverride = userPrincipalOverride;
   const prevState = !!currentOrg.principalApproved;
   const nextState = !!isChecked;
 
+  userPrincipalOverride = nextState;
   currentOrg.principalApproved = nextState;
   if (orgCodeKey) {
     localStorage.setItem(`nvmso_org_principal_${orgCodeKey}`, String(nextState));
@@ -970,6 +1033,7 @@ window.togglePrincipalPermission = function (isChecked) {
       syncPrincipalUi(!!currentOrg.principalApproved);
     },
     errMsg => {
+      userPrincipalOverride = prevOverride;
       currentOrg.principalApproved = prevState;
       if (orgCodeKey) {
         localStorage.setItem(`nvmso_org_principal_${orgCodeKey}`, String(prevState));
@@ -1232,6 +1296,9 @@ function fetchRegisteredStudentsList() {
 
         const rawStId = String(s.studentId || s.id || "").trim();
         const rowMode = normalizeMode(s.examMode, orgMode);
+        const modeLabel = rowMode ? rowMode.toUpperCase() : "NOT SELECTED";
+        const modeColor = rowMode === "offline" ? "#fbbf24" : rowMode === "online" ? "#38bdf8" : "#f87171";
+
         let actionCell = `<span style="color:#4ade80; font-weight:bold;">Approved</span>`;
         if (!isApproved && String(s.paymentMode || "").toLowerCase() === "offline") {
           actionCell = `<button type="button" onclick="approveStudentCashEntry('${escapeJsSingle(rawStId)}')" style="background:#10b981; color:#fff; padding:5px 10px; font-size:11px; border-radius:4px; border:none; cursor:pointer;">💸 Approve Cash</button>`;
@@ -1244,7 +1311,7 @@ function fetchRegisteredStudentsList() {
             <td style="padding:10px;"><strong>${escapeHtml(s.studentName)}${getSubjectBadge(s)}</strong></td>
             <td style="padding:10px;"><code style="color:#38bdf8;">${escapeHtml(s.rollNumber)}</code></td>
             <td style="padding:10px;">Class ${escapeHtml(s.studentClass)}</td>
-            <td style="padding:10px;"><span style="color:${rowMode === "offline" ? "#fbbf24" : "#38bdf8"}; font-weight:700;">${escapeHtml(rowMode.toUpperCase())}</span></td>
+            <td style="padding:10px;"><span style="color:${modeColor}; font-weight:700;">${escapeHtml(modeLabel)}</span></td>
             <td style="padding:10px;">${marksDisplay}</td>
             <td style="padding:10px;"><span style="color:${isApproved ? "#4ade80" : "#f59e0b"}; font-weight:bold;">${escapeHtml(s.paymentStatus || "Pending")}</span>${utrInfo}</td>
             <td style="padding:10px;">${actionCell}</td>
