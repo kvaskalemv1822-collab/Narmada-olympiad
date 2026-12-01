@@ -5,6 +5,7 @@ import time
 import base64
 import hashlib
 import random
+from datetime import datetime, timedelta, timezone
 from collections import defaultdict, deque
 import requests
 from flask import Flask, request, jsonify
@@ -188,6 +189,32 @@ def _verify_secret_value(plain_val: str, stored_val: str) -> bool:
     if stored_val.startswith("scrypt:") or stored_val.startswith("pbkdf2:"):
         return check_password_hash(stored_val, plain_val)
     return hmac.compare_digest(plain_val, stored_val)
+
+
+def _parse_bool(val, default=False) -> bool:
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, (int, float)):
+        return val != 0
+    if isinstance(val, str):
+        low = val.strip().lower()
+        if low in ("true", "1", "yes", "verified", "approved", "checked"):
+            return True
+        if low in ("false", "0", "no", "unverified", "pending", "unchecked"):
+            return False
+    return bool(default)
+
+
+def _normalize_iso_date(val) -> str:
+    raw = str(val or "").strip()
+    if not raw:
+        return ""
+    candidate = raw[:10]
+    try:
+        dt = datetime.strptime(candidate, "%Y-%m-%d").date()
+        return dt.isoformat()
+    except ValueError:
+        return ""
 
 
 @app.after_request
@@ -408,7 +435,8 @@ def _sanitize_org_profile(org_code: str, od: dict) -> dict:
     upi_val = str(clean.get("upiId") or clean.get("payoutUpi") or "").strip()
     clean["upiId"] = upi_val
     clean["payoutUpi"] = upi_val
-    clean["principalApproved"] = bool(clean.get("principalApproved", False))
+    clean["principalApproved"] = _parse_bool(clean.get("principalApproved", False), False)
+    clean["examDate"] = _normalize_iso_date(clean.get("examDate") or clean.get("exam_date") or clean.get("scheduledExamDate") or "")
     return clean
 
 
@@ -586,7 +614,7 @@ def verify_school_code():
         org_doc = db.collection("organizers").document(org_code).get()
         if org_doc.exists:
             org_data = org_doc.to_dict()
-            if not org_data.get("principalApproved", False):
+            if not _parse_bool(org_data.get("principalApproved", False), False):
                 return jsonify({"status": "locked", "message": "Registration Locked! Principal Permission NOC pending."}), 200
 
             config_doc = db.collection("settings").document("portal_config").get()
@@ -643,7 +671,7 @@ def secure_registration():
         org_doc = db.collection("organizers").document(org_code).get()
         if not org_doc.exists:
             return jsonify({"status": "error", "message": "🚫 Invalid School Organizer Code!"}), 400
-        if not org_doc.to_dict().get("principalApproved", False):
+        if not _parse_bool(org_doc.to_dict().get("principalApproved", False), False):
             return jsonify({"status": "locked", "message": "🚫 Principal Permission NOC pending for this school!"}), 403
 
         student_id = f"{org_code}_{roll_num}"
@@ -1353,6 +1381,7 @@ def organizer_register():
             "upiId": "",
             "payoutUpi": "",
             "principalApproved": False,
+            "examDate": "",
             "manualSettled": False,
             "settledCashBase": 0,
             "settledOnlineBase": 0,
@@ -1385,6 +1414,35 @@ def organizer_update_profile():
                 exam_mode = "online"
             update_fields["examMode"] = exam_mode
 
+        if "principalApproved" in data and data.get("principalApproved") is not None:
+            update_fields["principalApproved"] = _parse_bool(data.get("principalApproved"), False)
+        elif "principalVerified" in data and data.get("principalVerified") is not None:
+            update_fields["principalApproved"] = _parse_bool(data.get("principalVerified"), False)
+
+        raw_exam_date = (
+            data.get("examDate")
+            if "examDate" in data
+            else (data.get("exam_date") if "exam_date" in data else data.get("scheduledExamDate"))
+        )
+        if raw_exam_date is not None:
+            clean_date_str = str(raw_exam_date).strip()
+            if clean_date_str == "":
+                update_fields["examDate"] = ""
+            else:
+                norm_date = _normalize_iso_date(clean_date_str)
+                if not norm_date:
+                    return jsonify({"status": "error", "message": "Invalid examDate format. Use YYYY-MM-DD."}), 400
+
+                ist_today = (datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)).date()
+                min_allowed = (ist_today + timedelta(days=3)).isoformat()
+                if norm_date < min_allowed:
+                    return jsonify({
+                        "status": "error",
+                        "message": f"Exam date must be at least 3 days from today (earliest: {min_allowed}).",
+                    }), 400
+
+                update_fields["examDate"] = norm_date
+
         upi_raw = data.get("upiId") if "upiId" in data else (
             data.get("payoutUpi") if "payoutUpi" in data else data.get("upi")
         )
@@ -1406,6 +1464,8 @@ def organizer_update_profile():
             "message": "Updated",
             "upiId": sanitized.get("upiId", ""),
             "payoutUpi": sanitized.get("payoutUpi", ""),
+            "principalApproved": sanitized.get("principalApproved", False),
+            "examDate": sanitized.get("examDate", ""),
             "data": sanitized,
         }), 200
     except Exception as e:
@@ -1708,126 +1768,4 @@ def organizer_send_query():
             return jsonify({"status": "error", "message": "Message or image is required"}), 400
 
         db.collection("supportTickets").document(t_id).set({
-            "orgCode": org_code,
-            "senderName": sender_name,
-            "lastMessage": msg_text or "[Attachment]",
-            "updatedAt": firestore.SERVER_TIMESTAMP,
-        }, merge=True)
-
-        db.collection("supportTickets").document(t_id).collection("messages").add({
-            "text": msg_text,
-            "imageUrl": image_url,
-            "senderName": sender_name,
-            "isAdmin": False,
-            "createdAt": firestore.SERVER_TIMESTAMP,
-        })
-
-        return jsonify({"status": "success", "message": "Query sent", "ticketId": t_id}), 200
-    except Exception as e:
-        return jsonify({"status": "error", "message": str(e)}), 500
-
-
-@app.route("/api/organizer/query_messages", methods=["POST"])
-def organizer_get_query_messages():
-    try:
-        _ensure_db()
-        data = _json_body()
-        req_org = str(data.get("orgCode") or "").strip().upper()
-        org_code = _require_organizer(req_org)
-        if not org_code:
-            return jsonify({"status": "unauthorized", "message": "🔒 Valid coordinator session required!"}), 401
-
-        t_id = f"TICKET_{org_code}"
-        msgs = [
-            doc.to_dict()
-            for doc in db.collection("supportTickets").document(t_id).collection("messages").order_by("createdAt").stream()
-        ]
-        return jsonify({"status": "success", "ticketId": t_id, "messages": msgs}), 200
-    except Exception as e:
-        return jsonify({"status": "error", "message": str(e)}), 500
-
-
-@app.route("/api/questions", methods=["GET"])
-def get_all_questions():
-    if not (_require_admin() or _require_organizer()):
-        return jsonify({"status": "unauthorized", "message": "🔒 Admin or organizer session required!"}), 401
-    try:
-        _ensure_db()
-        questions = []
-        for doc in db.collection("questions").stream():
-            qd = doc.to_dict() or {}
-            qd["id"] = doc.id
-            qd.pop("correctOption", None)
-            qd.pop("answer", None)
-            questions.append(qd)
-        return jsonify({"status": "success", "questions": questions}), 200
-    except Exception as e:
-        return jsonify({"status": "error", "message": str(e)}), 500
-
-
-@app.route("/api/admin/add_question", methods=["POST"])
-def admin_add_question():
-    if not _require_admin():
-        return jsonify({"status": "unauthorized", "message": "🔒 Admin token required!"}), 401
-    try:
-        _ensure_db()
-        data = _json_body()
-        q_text = str(data.get("question") or data.get("questionText") or "").strip()
-        opt_a = str(data.get("optionA") or "").strip()
-        opt_b = str(data.get("optionB") or "").strip()
-        opt_c = str(data.get("optionC") or "").strip()
-        opt_d = str(data.get("optionD") or "").strip()
-        correct_opt = str(data.get("correctOption") or "A").strip().upper()
-        neg_marking = max(0.0, min(5.0, float(data.get("negativeMarking") or 0)))
-
-        if not q_text or not opt_a or not opt_b or not opt_c or not opt_d:
-            return jsonify({"status": "error", "message": "Question text and all 4 options are required"}), 400
-        if correct_opt not in ("A", "B", "C", "D"):
-            return jsonify({"status": "error", "message": "Correct option must be A, B, C, or D"}), 400
-
-        cls_val = str(data.get("classGroup") or data.get("classRange") or data.get("targetClass") or "6").strip()
-        sub_val = str(data.get("subject") or "").strip()
-        stream_val = str(data.get("stream") or "").strip()
-
-        q_payload = {
-            "question": q_text,
-            "questionText": q_text,
-            "optionA": opt_a,
-            "optionB": opt_b,
-            "optionC": opt_c,
-            "optionD": opt_d,
-            "correctOption": correct_opt,
-            "negativeMarking": neg_marking,
-            "classGroup": cls_val,
-            "classRange": cls_val,
-            "targetClass": cls_val,
-            "subject": sub_val,
-            "stream": stream_val,
-            "createdAt": firestore.SERVER_TIMESTAMP,
-        }
-        doc_ref = db.collection("questions").document()
-        doc_ref.set(q_payload)
-        return jsonify({"status": "success", "id": doc_ref.id, "message": "Question added"}), 200
-    except Exception as e:
-        return jsonify({"status": "error", "message": str(e)}), 500
-
-
-@app.route("/api/admin/delete_question", methods=["POST"])
-def admin_delete_question():
-    if not _require_admin():
-        return jsonify({"status": "unauthorized", "message": "🔒 Admin token required!"}), 401
-    try:
-        _ensure_db()
-        data = _json_body()
-        q_id = str(data.get("id") or data.get("questionId") or "").strip()
-        if not q_id:
-            return jsonify({"status": "error", "message": "Missing question ID"}), 400
-        db.collection("questions").document(q_id).delete()
-        return jsonify({"status": "success", "message": "Question deleted"}), 200
-    except Exception as e:
-        return jsonify({"status": "error", "message": str(e)}), 500
-
-
-if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 5000))
-    app.run(host="0.0.0.0", port=port, debug=False)
+            "orgCode": org
