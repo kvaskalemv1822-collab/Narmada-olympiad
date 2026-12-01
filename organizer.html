@@ -156,11 +156,13 @@
       <h3 style="color:#10b981; margin-top:0;">⚙️ Student Examination Parameters &amp; Payout UPI</h3>
       <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin: 12px 0;">
         <div>
-          <label for="org-exam-mode-select">Choose Applicable Mode for Enrolled Candidates:</label>
+          <label for="org-exam-mode-select">Choose Applicable Mode (Select Required):</label>
           <select id="org-exam-mode-select" onchange="updateExamMode(this.value)" style="background:#020617; color:#fff; border:1px solid #475569; padding:10px; border-radius:6px; width:100%;">
+            <option value="" selected>-- Select Mode --</option>
             <option id="opt-online-fee" value="online">Online Mode (Smart Smartphone/PC - ₹100 Fee)</option>
             <option id="opt-offline-fee" value="offline">Offline Desk Mode (OMR / Physical Sheet Paper - ₹120 Fee)</option>
           </select>
+          <small id="org-mode-status-text" style="display:block; margin-top:5px; font-size:11px; color:#facc15;">Mode not selected yet. Please select Online or Offline mode.</small>
         </div>
         <div>
           <label for="org-exam-date-input">Scheduled Exam Date (+3 Days After Registration):</label>
@@ -177,16 +179,16 @@
           <small id="org-upi-status-text" style="display:block; margin-top:5px; font-size:11px; color:#94a3b8;"></small>
         </div>
       </div>
-      <p style="font-size:13px; color:#94a3b8;">Current Fee per Student: <strong style="color:#fbbf24;">₹<span id="current-applicable-fee">100</span></strong> <span id="commission-base-note" style="font-size:11px; color:#64748b;">(15% Direct &amp; 5% Referral calculated on Online Fee ₹100 base)</span></p>
+      <p style="font-size:13px; color:#94a3b8;">Current Fee per Student: <strong style="color:#fbbf24;">₹<span id="current-applicable-fee">--</span></strong> <span id="commission-base-note" style="font-size:11px; color:#64748b;">(15% Direct &amp; 5% Referral calculated on Online Fee ₹100 base)</span></p>
 
       <hr style="border-color:#1e293b; margin: 15px 0;">
 
       <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; background:#020617; padding:15px; border-radius:8px; border:1px solid #334155;">
         <div style="display:flex; align-items:center; gap:12px;">
           <input type="checkbox" id="principal-perm-checkbox" style="width:22px; height:22px; cursor:pointer;" onchange="togglePrincipalPermission(this.checked)">
-          <label for="principal-perm-checkbox" style="margin-bottom:0; cursor:pointer; color:#e2e8f0; font-size:13px;">I verify that the School Principal approval signed authorization certificate has been uploaded/confirmed.</label>
+          <label for="principal-perm-checkbox" style="margin-bottom:0; cursor:pointer; color:#e2e8f0; font-size:13px;">I verify that the School Principal approval signed authorization certificate has been uploaded/confirmed (Check to allow student registration; uncheck to block fake registration).</label>
         </div>
-        <span id="principal-verification-status" style="font-size:12px; font-weight:700; color:#facc15;">⏳ Pending Principal Verification</span>
+        <span id="principal-verification-status" style="font-size:12px; font-weight:700; color:#f87171;">🔒 Unchecked (Registration Locked)</span>
       </div>
     </div>
 
@@ -287,6 +289,6 @@
   </div>
 </div>
 
-<script src="organizer.js?v=45"></script>
+<script src="organizer.js?v=46"></script>
 </body>
 </html>
