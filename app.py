@@ -1768,4 +1768,126 @@ def organizer_send_query():
             return jsonify({"status": "error", "message": "Message or image is required"}), 400
 
         db.collection("supportTickets").document(t_id).set({
-            "orgCode": org
+            "orgCode": org_code,
+            "senderName": sender_name,
+            "lastMessage": msg_text or "[Attachment]",
+            "updatedAt": firestore.SERVER_TIMESTAMP,
+        }, merge=True)
+
+        db.collection("supportTickets").document(t_id).collection("messages").add({
+            "text": msg_text,
+            "imageUrl": image_url,
+            "senderName": sender_name,
+            "isAdmin": False,
+            "createdAt": firestore.SERVER_TIMESTAMP,
+        })
+
+        return jsonify({"status": "success", "message": "Query sent", "ticketId": t_id}), 200
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+
+
+@app.route("/api/organizer/query_messages", methods=["POST"])
+def organizer_get_query_messages():
+    try:
+        _ensure_db()
+        data = _json_body()
+        req_org = str(data.get("orgCode") or "").strip().upper()
+        org_code = _require_organizer(req_org)
+        if not org_code:
+            return jsonify({"status": "unauthorized", "message": "🔒 Valid coordinator session required!"}), 401
+
+        t_id = f"TICKET_{org_code}"
+        msgs = [
+            doc.to_dict()
+            for doc in db.collection("supportTickets").document(t_id).collection("messages").order_by("createdAt").stream()
+        ]
+        return jsonify({"status": "success", "ticketId": t_id, "messages": msgs}), 200
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+
+
+@app.route("/api/questions", methods=["GET"])
+def get_all_questions():
+    if not (_require_admin() or _require_organizer()):
+        return jsonify({"status": "unauthorized", "message": "🔒 Admin or organizer session required!"}), 401
+    try:
+        _ensure_db()
+        questions = []
+        for doc in db.collection("questions").stream():
+            qd = doc.to_dict() or {}
+            qd["id"] = doc.id
+            qd.pop("correctOption", None)
+            qd.pop("answer", None)
+            questions.append(qd)
+        return jsonify({"status": "success", "questions": questions}), 200
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+
+
+@app.route("/api/admin/add_question", methods=["POST"])
+def admin_add_question():
+    if not _require_admin():
+        return jsonify({"status": "unauthorized", "message": "🔒 Admin token required!"}), 401
+    try:
+        _ensure_db()
+        data = _json_body()
+        q_text = str(data.get("question") or data.get("questionText") or "").strip()
+        opt_a = str(data.get("optionA") or "").strip()
+        opt_b = str(data.get("optionB") or "").strip()
+        opt_c = str(data.get("optionC") or "").strip()
+        opt_d = str(data.get("optionD") or "").strip()
+        correct_opt = str(data.get("correctOption") or "A").strip().upper()
+        neg_marking = max(0.0, min(5.0, float(data.get("negativeMarking") or 0)))
+
+        if not q_text or not opt_a or not opt_b or not opt_c or not opt_d:
+            return jsonify({"status": "error", "message": "Question text and all 4 options are required"}), 400
+        if correct_opt not in ("A", "B", "C", "D"):
+            return jsonify({"status": "error", "message": "Correct option must be A, B, C, or D"}), 400
+
+        cls_val = str(data.get("classGroup") or data.get("classRange") or data.get("targetClass") or "6").strip()
+        sub_val = str(data.get("subject") or "").strip()
+        stream_val = str(data.get("stream") or "").strip()
+
+        q_payload = {
+            "question": q_text,
+            "questionText": q_text,
+            "optionA": opt_a,
+            "optionB": opt_b,
+            "optionC": opt_c,
+            "optionD": opt_d,
+            "correctOption": correct_opt,
+            "negativeMarking": neg_marking,
+            "classGroup": cls_val,
+            "classRange": cls_val,
+            "targetClass": cls_val,
+            "subject": sub_val,
+            "stream": stream_val,
+            "createdAt": firestore.SERVER_TIMESTAMP,
+        }
+        doc_ref = db.collection("questions").document()
+        doc_ref.set(q_payload)
+        return jsonify({"status": "success", "id": doc_ref.id, "message": "Question added"}), 200
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+
+
+@app.route("/api/admin/delete_question", methods=["POST"])
+def admin_delete_question():
+    if not _require_admin():
+        return jsonify({"status": "unauthorized", "message": "🔒 Admin token required!"}), 401
+    try:
+        _ensure_db()
+        data = _json_body()
+        q_id = str(data.get("id") or data.get("questionId") or "").strip()
+        if not q_id:
+            return jsonify({"status": "error", "message": "Missing question ID"}), 400
+        db.collection("questions").document(q_id).delete()
+        return jsonify({"status": "success", "message": "Question deleted"}), 200
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", 5000))
+    app.run(host="0.0.0.0", port=port, debug=False)
