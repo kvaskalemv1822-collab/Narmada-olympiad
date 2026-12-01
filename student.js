@@ -3,9 +3,11 @@ let activeUpiString = "";
 let isOrganizerVerified = false;
 let verifiedSchoolName = "";
 let verifiedOrgExamMode = "online";
+let verifiedOrgExamDate = "";
 let portalConfigData = {};
 let currentExamQuestions = [];
 let studentSessionData = null;
+let lastFetchedResultData = null;
 let examTimerInterval = null;
 let isAutoSubmittingExam = false;
 let isSubmittingExam = false;
@@ -43,8 +45,27 @@ function buildSafeUpiUri(upiId, payeeName, amount) {
   return `upi://pay?pa=${encodeURIComponent(cleanUpi)}&pn=${encodeURIComponent(safePayee)}&am=${encodeURIComponent(String(amt))}&cu=INR`;
 }
 
+function ensureScorecardErrorContainer() {
+  const scorecardBox = document.getElementById("student-scorecard-box");
+  if (!scorecardBox) return null;
+  let errEl = document.getElementById("scorecard-error-msg");
+  if (!errEl) {
+    errEl = document.createElement("div");
+    errEl.id = "scorecard-error-msg";
+    errEl.style.display = "none";
+    errEl.style.color = "#f87171";
+    errEl.style.textAlign = "center";
+    errEl.style.padding = "18px";
+    errEl.style.fontWeight = "700";
+    scorecardBox.insertBefore(errEl, scorecardBox.firstChild);
+  }
+  return errEl;
+}
+
 document.addEventListener("DOMContentLoaded", () => {
+  ensureScorecardErrorContainer();
   fetchPortalConfig();
+
   if (typeof window.handleClassChange === "function") {
     window.handleClassChange(document.getElementById("std-class")?.value || "");
   }
@@ -57,6 +78,13 @@ document.addEventListener("DOMContentLoaded", () => {
       });
     }
   });
+
+  const utrEl = document.getElementById("std-utr");
+  if (utrEl) {
+    utrEl.addEventListener("input", function () {
+      this.value = this.value.replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
+    });
+  }
 
   document.addEventListener("visibilitychange", () => {
     if (
@@ -232,6 +260,7 @@ function fetchPortalConfig() {
         activeUpiString = String(portalConfigData.adminUpiId || "narmada@upi").trim();
         updateExamMetaDisplays();
 
+        const noticeText = String(portalConfigData.broadcastNotice || "").trim();
         const isRegOpen = !!portalConfigData.isRegistrationOpen;
         const isExamActive = !!portalConfigData.isExamActive;
         const isResultDeclared = !!portalConfigData.isResultDeclared;
@@ -239,24 +268,32 @@ function fetchPortalConfig() {
         if (isResultDeclared) {
           resultView?.classList.remove("hidden");
           if (statusMsg) {
-            statusMsg.textContent = "🏆 Exam Results Officially Declared!";
+            statusMsg.textContent = noticeText
+              ? `🏆 Exam Results Declared! — ${noticeText}`
+              : "🏆 Exam Results Officially Declared!";
             statusMsg.style.color = "#facc15";
           }
         } else if (isExamActive) {
           examView?.classList.remove("hidden");
           if (statusMsg) {
-            statusMsg.textContent = "✍️ Online Exam Portal is Active. Login to start.";
+            statusMsg.textContent = noticeText
+              ? `✍️ Online Exam Portal Active — ${noticeText}`
+              : "✍️ Online Exam Portal is Active. Login to start.";
             statusMsg.style.color = "#0284c7";
           }
         } else if (isRegOpen) {
           regView?.classList.remove("hidden");
           if (statusMsg) {
-            statusMsg.textContent = "🟢 NVMSO Registration is Live & Active.";
+            statusMsg.textContent = noticeText
+              ? `🟢 NVMSO Registration Live — ${noticeText}`
+              : "🟢 NVMSO Registration is Live & Active.";
             statusMsg.style.color = "#10b981";
           }
         } else {
           if (statusMsg) {
-            statusMsg.textContent = "🔴 Portal is currently offline / locked by NVMSO.";
+            statusMsg.textContent = noticeText
+              ? `🔴 ${noticeText}`
+              : "🔴 Portal is currently offline / locked by NVMSO.";
             statusMsg.style.color = "#ef4444";
           }
         }
@@ -270,13 +307,19 @@ function fetchPortalConfig() {
 window.fetchSchoolName = function (val) {
   const display = document.getElementById("school-name-display");
   const modeBadge = document.getElementById("display-student-exam-mode");
+  const dateBadge = document.getElementById("display-student-exam-date");
   const onlineSection = document.getElementById("online-payment-section");
 
   if (!val || val.trim().length < 4) {
     if (display) display.innerHTML = "";
     isOrganizerVerified = false;
     verifiedSchoolName = "";
+    verifiedOrgExamDate = "";
     if (modeBadge) modeBadge.innerText = "Exam Conduct Mode: ENTER ORGANIZER CODE FIRST";
+    if (dateBadge) {
+      dateBadge.style.display = "none";
+      dateBadge.textContent = "";
+    }
     if (onlineSection) onlineSection.style.display = "none";
     return;
   }
@@ -291,14 +334,25 @@ window.fetchSchoolName = function (val) {
       if (data && data.status === "success") {
         const cleanSchool = String(data.schoolName || "").trim();
         verifiedSchoolName = cleanSchool;
+        verifiedOrgExamDate = String(data.examDate || "").trim();
+        verifiedOrgExamMode = data.examMode || "online";
+        isOrganizerVerified = true;
+
         if (display) {
           display.innerHTML = `✅ Authorized School: <strong style="color:#10b981; font-weight:800;">${escapeHtml(cleanSchool)}</strong>`;
         }
         if (modeBadge) {
-          modeBadge.innerText = `EXAM CONDUCT MODE: ${String(data.examMode || "online").toUpperCase()}`;
+          modeBadge.innerText = `EXAM CONDUCT MODE: ${String(verifiedOrgExamMode).toUpperCase()}`;
         }
-        isOrganizerVerified = true;
-        verifiedOrgExamMode = data.examMode || "online";
+        if (dateBadge) {
+          if (verifiedOrgExamDate) {
+            dateBadge.style.display = "block";
+            dateBadge.textContent = `📅 Scheduled Exam Date: ${verifiedOrgExamDate}`;
+          } else {
+            dateBadge.style.display = "none";
+            dateBadge.textContent = "";
+          }
+        }
         if (document.getElementById("payment-mode")?.value === "online" && onlineSection) {
           onlineSection.style.display = "block";
         }
@@ -309,6 +363,11 @@ window.fetchSchoolName = function (val) {
         }
         isOrganizerVerified = false;
         verifiedSchoolName = "";
+        verifiedOrgExamDate = "";
+        if (dateBadge) {
+          dateBadge.style.display = "none";
+          dateBadge.textContent = "";
+        }
         if (onlineSection) onlineSection.style.display = "none";
       }
     })
@@ -318,6 +377,7 @@ window.fetchSchoolName = function (val) {
       }
       isOrganizerVerified = false;
       verifiedSchoolName = "";
+      verifiedOrgExamDate = "";
     });
 };
 
@@ -366,6 +426,12 @@ window.showReviewDetailsModal = function () {
     }
   }
 
+  const contactDigits = (document.getElementById("std-contact")?.value || "").replace(/\D/g, "");
+  if (contactDigits.length < 10) {
+    alert("❌ Please enter a valid 10-digit contact number!");
+    return;
+  }
+
   const selectedClassVal = document.getElementById("std-class").value;
   const isSenior = extractClassNumber(selectedClassVal) >= 11;
   const streamVal = isSenior ? (document.getElementById("std-stream")?.value || "").trim() : "";
@@ -389,6 +455,13 @@ window.showReviewDetailsModal = function () {
       </div>`
     : "";
 
+  const examDateRow = verifiedOrgExamDate
+    ? `<div style="display: flex; gap: 12px; margin-bottom: 10px; border-bottom: 1px dashed #334155; padding-bottom: 8px; text-align: left;">
+        <span style="color: #94a3b8; width: 140px; flex-shrink: 0;">Exam Date :-</span>
+        <strong style="color: #93c5fd; font-weight: 800;">${escapeHtml(verifiedOrgExamDate)}</strong>
+      </div>`
+    : "";
+
   const reviewHtml = `
     <div style="display: flex; gap: 12px; margin-bottom: 10px; border-bottom: 1px dashed #334155; padding-bottom: 8px; text-align: left;">
       <span style="color: #94a3b8; width: 140px; flex-shrink: 0;">School Name :-</span> 
@@ -398,6 +471,7 @@ window.showReviewDetailsModal = function () {
       <span style="color: #94a3b8; width: 140px; flex-shrink: 0;">Coordinator Code :-</span> 
       <strong style="color: #38bdf8;">${escapeHtml(document.getElementById("org-code").value.toUpperCase())}</strong>
     </div>
+    ${examDateRow}
     <div style="display: flex; gap: 12px; margin-bottom: 10px; border-bottom: 1px dashed #334155; padding-bottom: 8px; text-align: left;">
       <span style="color: #94a3b8; width: 140px; flex-shrink: 0;">Student Name :-</span> 
       <strong style="color: #fff;">${escapeHtml(document.getElementById("std-name").value)}</strong>
@@ -421,7 +495,7 @@ window.showReviewDetailsModal = function () {
     </div>
     <div style="display: flex; gap: 12px; text-align: left;">
       <span style="color: #94a3b8; width: 140px; flex-shrink: 0;">Contact Number :-</span> 
-      <strong style="color: #fff;">${escapeHtml(document.getElementById("std-contact").value)}</strong>
+      <strong style="color: #fff;">${escapeHtml(contactDigits)}</strong>
     </div>
   `;
   document.getElementById("review-content").innerHTML = reviewHtml;
@@ -456,7 +530,9 @@ window.toggleQrDisplay = function () {
 
 window.submitStudentRegistration = function () {
   const payMode = document.getElementById("payment-mode")?.value || "online";
-  const utrInput = document.getElementById("std-utr") ? document.getElementById("std-utr").value.trim() : "";
+  const utrInput = document.getElementById("std-utr")
+    ? document.getElementById("std-utr").value.replace(/[^a-zA-Z0-9]/g, "").trim().toUpperCase()
+    : "";
 
   if (payMode === "online" && (!utrInput || utrInput.length < 6)) {
     alert("❌ Error: Online payment selected! Please enter a valid UTR / Transaction Reference Number.");
@@ -472,6 +548,12 @@ window.submitStudentRegistration = function () {
     return;
   }
 
+  const submitBtn = document.getElementById("btn-final-submit");
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.textContent = "⏳ Submitting...";
+  }
+
   const payload = {
     orgCode: (document.getElementById("org-code")?.value || "").trim().toUpperCase(),
     studentName: (document.getElementById("std-name")?.value || "").trim(),
@@ -480,7 +562,7 @@ window.submitStudentRegistration = function () {
     studentClass: classVal,
     rollNumber: (document.getElementById("std-roll")?.value || "").trim(),
     stream: streamVal,
-    contactNumber: (document.getElementById("std-contact")?.value || "").trim(),
+    contactNumber: (document.getElementById("std-contact")?.value || "").replace(/\D/g, "").trim(),
     paymentMode: payMode,
     utrNumber: utrInput || "NOT_PROVIDED"
   };
@@ -496,10 +578,20 @@ window.submitStudentRegistration = function () {
         alert("🎉 Registration Submitted Successfully!");
         location.reload();
       } else {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = "COMPLETE REGISTRATION";
+        }
         alert("❌ Error: " + (data?.message || "Registration failed"));
       }
     })
-    .catch(() => alert("❌ Network error while submitting registration."));
+    .catch(() => {
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = "COMPLETE REGISTRATION";
+      }
+      alert("❌ Network error while submitting registration.");
+    });
 };
 
 window.verifyStudentLoginAndStartExam = function () {
@@ -861,11 +953,85 @@ window.printStudentScorecard = function () {
   }, 200);
 };
 
+window.printStudentCertificate = function () {
+  if (!lastFetchedResultData) {
+    alert("⚠️ Please fetch your result first.");
+    return;
+  }
+  const r = lastFetchedResultData;
+  const maxMarks = Number(r.totalMarks || r.totalQuestions || getConfiguredQuestionLimit() || 30);
+  const scoreVal = Number(r.score ?? 0);
+  const pctVal =
+    r.percentage !== undefined && r.percentage !== null
+      ? Number(r.percentage)
+      : maxMarks > 0
+      ? Number(((scoreVal / maxMarks) * 100).toFixed(2))
+      : 0;
+  const streamText = r.stream ? ` (${escapeHtml(r.stream)})` : "";
+
+  const certHtml = `
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <title>NVMSO 2026 Certificate - ${escapeHtml(r.studentName || "")}</title>
+      <style>
+        @page { size: A4 landscape; margin: 12mm; }
+        body { font-family: Georgia, "Times New Roman", serif; background: #fff; color: #0f172a; margin: 0; padding: 16px; }
+        .cert-border { border: 6px double #1e3a8a; border-radius: 12px; padding: 28px 36px; text-align: center; background: #fffdf7; }
+        .org-title { font-size: 24px; font-weight: 800; color: #1e3a8a; letter-spacing: 1px; text-transform: uppercase; }
+        .sub-title { font-size: 13px; font-weight: 700; color: #b45309; margin-top: 4px; letter-spacing: 1.5px; }
+        .heading { font-size: 32px; font-weight: 800; color: #0f172a; margin: 18px 0 12px; }
+        .body-text { font-size: 17px; line-height: 1.75; max-width: 820px; margin: 0 auto 20px; }
+        .highlight { font-weight: 800; color: #1e3a8a; text-decoration: underline; }
+        .meta-row { display: flex; justify-content: space-around; margin-top: 28px; font-size: 13px; color: #334155; font-weight: 700; }
+      </style>
+    </head>
+    <body>
+      <div class="cert-border">
+        <div class="org-title">Narmada Valley Maths &amp; Science Olympiad (NVMSO)</div>
+        <div class="sub-title">OFFICIAL MERIT &amp; PARTICIPATION CERTIFICATE — 2026</div>
+        <div class="heading">Certificate of Achievement</div>
+        <p class="body-text">
+          This is to certify that <span class="highlight">${escapeHtml(r.studentName || "-")}</span>
+          (Roll No: <strong>${escapeHtml(r.rollNumber || "-")}</strong>), studying in
+          <strong>Class ${escapeHtml(r.studentClass || "-")}${streamText}</strong> from
+          <span class="highlight">${escapeHtml(r.schoolName || r.orgCode || "-")}</span>
+          (Code: <strong>${escapeHtml(r.orgCode || "-")}</strong>), has successfully appeared in the
+          Narmada Valley Maths &amp; Science Olympiad 2026 and secured
+          <strong>${escapeHtml(scoreVal)} / ${escapeHtml(maxMarks)}</strong> marks (<strong>${escapeHtml(pctVal)}%</strong>).
+        </p>
+        <div class="meta-row">
+          <div>Session: 2026</div>
+          <div>Roll No: ${escapeHtml(r.rollNumber || "-")}</div>
+          <div>NVMSO Examination Cell</div>
+        </div>
+      </div>
+    </body>
+    </html>
+  `;
+
+  const win = window.open("", "_blank", "width=960,height=680");
+  if (!win) {
+    window.print();
+    return;
+  }
+  win.document.write(certHtml);
+  win.document.close();
+  win.focus();
+  setTimeout(() => {
+    win.print();
+    win.close();
+  }, 200);
+};
+
 window.fetchStudentResult = function () {
   const orgCode = (document.getElementById("res-org-code")?.value || "").trim().toUpperCase();
   const roll = (document.getElementById("res-roll")?.value || "").trim();
   const scorecardBox = document.getElementById("student-scorecard-box");
   const officialSheet = document.getElementById("official-scorecard-sheet");
+  const errEl = ensureScorecardErrorContainer();
+  const certBtn = document.getElementById("btn-print-certificate");
+
   if (!orgCode || !roll) {
     alert("Enter School Code and Roll No.");
     return;
@@ -881,18 +1047,34 @@ window.fetchStudentResult = function () {
       if (!scorecardBox) return;
       scorecardBox.style.display = "block";
       if (data && data.status === "success" && data.result) {
+        lastFetchedResultData = data.result;
+        if (errEl) {
+          errEl.style.display = "none";
+          errEl.textContent = "";
+        }
         if (officialSheet) officialSheet.classList.remove("hidden");
+        if (certBtn) certBtn.classList.remove("hidden");
         renderSubjectWiseScorecard(data.result);
       } else {
+        lastFetchedResultData = null;
         if (officialSheet) officialSheet.classList.add("hidden");
-        scorecardBox.innerHTML = `<p style="color: #d9534f; text-align: center; padding: 20px;">❌ ${escapeHtml(data?.message || "Result not found")}</p>`;
+        if (certBtn) certBtn.classList.add("hidden");
+        if (errEl) {
+          errEl.style.display = "block";
+          errEl.textContent = `❌ ${data?.message || "Result not found"}`;
+        }
       }
     })
     .catch(() => {
+      lastFetchedResultData = null;
       if (scorecardBox) {
-        if (officialSheet) officialSheet.classList.add("hidden");
         scorecardBox.style.display = "block";
-        scorecardBox.innerHTML = `<p style="color: #d9534f; text-align: center; padding: 20px;">❌ Network error while fetching result.</p>`;
+        if (officialSheet) officialSheet.classList.add("hidden");
+        if (certBtn) certBtn.classList.add("hidden");
+        if (errEl) {
+          errEl.style.display = "block";
+          errEl.textContent = "❌ Network error while fetching result.";
+        }
       }
     });
 };
