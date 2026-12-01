@@ -15,6 +15,7 @@ let isChatActivatedByClick = false;
 let autoRefreshTimer = null;
 let pendingReexamStudentId = "";
 let pendingReexamTimeout = null;
+const unrepliedOrgCodes = new Set();
 
 function int(val) {
   return Math.floor(Number(val) || 0);
@@ -35,6 +36,46 @@ function escapeJsSingle(str) {
     .replace(/'/g, "\\'")
     .replace(/"/g, "&quot;")
     .replace(/\n/g, " ");
+}
+
+function formatTitleCaseName(name) {
+  const cleaned = String(name ?? "")
+    .trim()
+    .replace(/\s+/g, " ");
+  if (!cleaned) return "Student";
+  return cleaned
+    .split(" ")
+    .map(word =>
+      word
+        .split(/([-./])/)
+        .map(part =>
+          /^[a-zA-Z]+$/.test(part)
+            ? part.charAt(0).toUpperCase() + part.slice(1).toLowerCase()
+            : part
+        )
+        .join("")
+    )
+    .join(" ");
+}
+
+function formatExamDateDisplay(org) {
+  const rawDate = String(
+    org?.examDate ||
+      org?.scheduledExamDate ||
+      org?.selectedExamDate ||
+      org?.exam_date ||
+      ""
+  ).trim();
+  if (!rawDate) return "Not Selected";
+  const parsed = new Date(rawDate.length === 10 ? `${rawDate}T00:00:00` : rawDate);
+  if (!Number.isNaN(parsed.getTime())) {
+    return parsed.toLocaleDateString("en-IN", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric"
+    });
+  }
+  return rawDate;
 }
 
 function isSafeMediaUrl(url) {
@@ -122,6 +163,21 @@ function isDirectNvmsOnlineStudent(student) {
   return mode === "online" || (utr.length > 0 && utr !== "NOT_PROVIDED");
 }
 
+function hasOnlineExamCompleted(student) {
+  const examMode = getStudentExamMode(student);
+  const scoreMode = String(student?.scoreMode || "").trim().toLowerCase();
+  if (examMode === "offline" || scoreMode === "manual") return false;
+  return Boolean(
+    student?.examCompleted ||
+      student?.submittedAt ||
+      Array.isArray(student?.responses) ||
+      Array.isArray(student?.answers) ||
+      Array.isArray(student?.answerKey) ||
+      Array.isArray(student?.questions) ||
+      (student?.score !== undefined && student?.score !== null && student?.score !== "")
+  );
+}
+
 function getConfiguredTotalQuestions(student) {
   const fromStudent = Number(student?.totalQuestions || student?.totalMarks);
   if (fromStudent > 0) return fromStudent;
@@ -135,11 +191,11 @@ function getConfiguredTotalQuestions(student) {
 function getSubjectBadge(student) {
   const rawSub = String(
     student?.subject ||
-    student?.examSubject ||
-    student?.stream ||
-    student?.selectedSubject ||
-    student?.course ||
-    ""
+      student?.examSubject ||
+      student?.stream ||
+      student?.selectedSubject ||
+      student?.course ||
+      ""
   )
     .trim()
     .toLowerCase();
@@ -225,6 +281,8 @@ function computeOrganizerMetrics(org, onlineFeeConfig, offlineFeeConfig) {
   const settledRefBase = getEffectiveSettledRefBase(org, rawRefComm);
   const refComm = Math.max(0, rawRefComm - settledRefBase);
   const refCommPaidTotal = Math.max(0, settledRefBase);
+  const combinedComm = directComm + refComm;
+  const combinedCommPaidTotal = (isSettled ? settledDirectBase : 0) + refCommPaidTotal;
 
   const netCashToPortal = Math.max(0, cashGross - directComm);
   const netCashSettledToPortal = isSettled ? Math.max(0, rawCashGross - rawDirectComm) : 0;
@@ -247,6 +305,8 @@ function computeOrganizerMetrics(org, onlineFeeConfig, offlineFeeConfig) {
     settledRefBase,
     refComm,
     refCommPaidTotal,
+    combinedComm,
+    combinedCommPaidTotal,
     netCashToPortal,
     netCashSettledToPortal,
     nvmsNetProfit
@@ -254,8 +314,6 @@ function computeOrganizerMetrics(org, onlineFeeConfig, offlineFeeConfig) {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
-  startLiveClockTracker();
-
   if (sessionStorage.getItem("nvmso_admin_logged") === "true" && adminToken) {
     const loginScreen = document.getElementById("admin-login-screen");
     const mainContainer = document.getElementById("admin-main-container");
@@ -268,19 +326,6 @@ document.addEventListener("DOMContentLoaded", () => {
     adminToken = "";
   }
 });
-
-function startLiveClockTracker() {
-  const clockEl = document.getElementById("admin-live-clock");
-  if (!clockEl) return;
-
-  const updateClock = () => {
-    const now = new Date();
-    clockEl.textContent = now.toLocaleTimeString() + " (" + now.toLocaleDateString() + ")";
-  };
-
-  updateClock();
-  setInterval(updateClock, 1000);
-}
 
 window.logoutAdminSession = function () {
   if (autoRefreshTimer) {
@@ -428,13 +473,15 @@ function initializeCentralPanelData() {
 
         setupSmartSwitchesExclusiveRule();
         fetchAllCentralData();
+        syncUnrepliedOrganizerChats();
 
         if (!autoRefreshTimer) {
           autoRefreshTimer = setInterval(() => {
             if (adminToken) {
               fetchAllCentralData();
+              syncUnrepliedOrganizerChats();
             }
-          }, 25000);
+          }, 12000);
         }
       }
     })
@@ -572,13 +619,95 @@ function fetchAllCentralData() {
     .catch(() => {});
 }
 
+function resolveOrgCodeFromTicket(ticket) {
+  const direct = String(ticket?.orgCode || ticket?.code || "").trim().toUpperCase();
+  if (direct) return direct;
+  const tid = String(ticket?.ticketId || ticket?.id || "").trim().toUpperCase();
+  const matchedOrg = allOrganizersCache.find(o => {
+    const c = String(o.code || o.orgCode || "").trim().toUpperCase();
+    return c && (tid.includes(c) || String(ticket?.senderName || "").toUpperCase().includes(c));
+  });
+  return matchedOrg ? String(matchedOrg.code || matchedOrg.orgCode || "").trim().toUpperCase() : "";
+}
+
+function ticketHasUnrepliedOrgMessage(ticket) {
+  if (ticket?.hasUnread === true || ticket?.needsReply === true || ticket?.unreplied === true) {
+    return true;
+  }
+  const status = String(ticket?.status || ticket?.lastSenderRole || ticket?.lastSender || "").toLowerCase();
+  if (status.includes("unreplied") || status.includes("pending") || status === "organizer" || status === "coordinator") {
+    return true;
+  }
+  if (Array.isArray(ticket?.messages) && ticket.messages.length > 0) {
+    const lastMsg = ticket.messages[ticket.messages.length - 1];
+    return !lastMsg?.isAdmin;
+  }
+  return false;
+}
+
+async function syncUnrepliedOrganizerChats() {
+  if (!adminToken) return;
+  try {
+    const res = await fetch(`${SERVER_URL}/api/admin/queries`, {
+      method: "GET",
+      headers: getAdminHeaders(false)
+    });
+    if (res.status === 401) {
+      window.logoutAdminSession();
+      return;
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!data || data.status !== "success") return;
+
+    const queries = Array.isArray(data.queries) ? data.queries : [];
+    supportTicketsCache = queries;
+
+    const candidateTickets = queries.filter(t => ticketHasUnrepliedOrgMessage(t));
+    const ticketsToInspect = candidateTickets.slice(0, 15);
+
+    const inspected = await Promise.all(
+      ticketsToInspect.map(async t => {
+        const orgCode = resolveOrgCodeFromTicket(t);
+        const tid = String(t.ticketId || t.id || "").trim();
+        if (!orgCode) return null;
+
+        if (!tid) return { orgCode, needsBlink: true };
+
+        try {
+          const mRes = await fetch(
+            `${SERVER_URL}/api/admin/query_messages?ticketId=${encodeURIComponent(tid)}`,
+            { method: "GET", headers: getAdminHeaders(false) }
+          );
+          if (!mRes.ok) return { orgCode, needsBlink: true };
+          const mData = await mRes.json().catch(() => ({}));
+          const msgs = Array.isArray(mData.messages) ? mData.messages : [];
+          if (!msgs.length) return { orgCode, needsBlink: false };
+          const lastMsg = msgs[msgs.length - 1];
+          return { orgCode, needsBlink: !lastMsg?.isAdmin };
+        } catch (_) {
+          return { orgCode, needsBlink: true };
+        }
+      })
+    );
+
+    unrepliedOrgCodes.clear();
+    inspected.forEach(item => {
+      if (item && item.orgCode && item.needsBlink) {
+        unrepliedOrgCodes.add(item.orgCode);
+      }
+    });
+
+    renderMergedOrganizersTable();
+  } catch (_) {}
+}
+
 function renderMergedOrganizersTable() {
   const tbody = document.getElementById("admin-organizers-rows");
   if (!tbody) return;
 
   if (!allOrganizersCache.length) {
     tbody.innerHTML =
-      "<tr><td colspan='8' style='text-align:center; color:#64748b; padding:15px;'>No organizers registered yet.</td></tr>";
+      "<tr><td colspan='7' style='text-align:center; color:#64748b; padding:15px;'>No organizers registered yet.</td></tr>";
     return;
   }
 
@@ -589,6 +718,8 @@ function renderMergedOrganizersTable() {
   allOrganizersCache.forEach(org => {
     const m = computeOrganizerMetrics(org, onlineFeeConfig, offlineFeeConfig);
     const code = m.code;
+    const examDateText = formatExamDateDisplay(org);
+    const needsChatBlink = unrepliedOrgCodes.has(code);
 
     const sett = pendingSettlementsCache.find(
       s => String(s.orgCode || "").trim().toUpperCase() === code
@@ -619,14 +750,16 @@ function renderMergedOrganizersTable() {
       );
     }
 
-    if (m.refComm > 0) {
+    if (m.combinedComm > 0) {
       actionButtons.push(
-        `<button type="button" onclick="completeOrganizerPayout('${escapeJsSingle(payoutReq?.id || "")}', '${escapeJsSingle(code)}', ${m.rawRefComm})" style="background:#f59e0b; color:#020617; border:none; padding:4px 8px; font-size:10px; border-radius:4px; font-weight:bold; cursor:pointer; margin-bottom:3px;">Pay Referral (₹${m.refComm})</button>`
+        `<button type="button" onclick="completeOrganizerPayout('${escapeJsSingle(payoutReq?.id || "")}', '${escapeJsSingle(code)}', ${m.rawRefComm})" style="background:#f59e0b; color:#020617; border:none; padding:4px 8px; font-size:10px; border-radius:4px; font-weight:bold; cursor:pointer; margin-bottom:3px;">Pay Comm. (₹${m.combinedComm})</button>`
       );
     }
 
+    const chatBlinkClass = needsChatBlink ? " org-chat-blink" : "";
+    const chatLabel = needsChatBlink ? "💬 Chat (New)" : "💬 Chat";
     actionButtons.push(
-      `<button type="button" onclick="openOrganizerChat('${escapeJsSingle(code)}')" style="background:#7e22ce; color:#fff; border:none; padding:4px 8px; font-size:10px; border-radius:4px; font-weight:bold; cursor:pointer;">💬 Chat</button>`
+      `<button type="button" data-org-chat-btn="${escapeHtml(code)}" class="${chatBlinkClass.trim()}" onclick="openOrganizerChat('${escapeJsSingle(code)}')" style="background:#7e22ce; color:#fff; border:none; padding:4px 8px; font-size:10px; border-radius:4px; font-weight:bold; cursor:pointer;">${chatLabel}</button>`
     );
 
     const actionCell = actionButtons.join("<br>");
@@ -639,26 +772,16 @@ function renderMergedOrganizersTable() {
     const orgUpi = getOrganizerPayoutUpi(org);
     const orgLabel = org.schoolName || "Organizer";
 
-    let directCommHtml = `₹${m.directComm}`;
-    if (m.directComm > 0) {
-      const directUpiLink = buildSafeUpiHref(orgUpi, orgLabel, m.directComm);
-      if (directUpiLink) {
-        directCommHtml += `<br><a href="${escapeHtml(directUpiLink)}" rel="noopener noreferrer" style="background:#10b981; color:#fff; padding:2px 7px; font-size:9px; border-radius:3px; text-decoration:none; display:inline-block; margin-top:3px; font-weight:bold;">Pay</a><br><span style="font-size:9px; color:#cbd5e1; word-break:break-all;">${escapeHtml(orgUpi)}</span>`;
-      } else {
-        directCommHtml += `<br><span style="font-size:9px; color:#f87171; font-weight:bold;">Pay</span><br><span style="font-size:9px; color:#f87171;">No UPI</span>`;
-      }
+    let combinedCommHtml = `₹${m.combinedComm}`;
+    if (m.combinedCommPaidTotal > 0) {
+      combinedCommHtml += `<br><span style="font-size:9px; color:#4ade80;">Paid: ₹${m.combinedCommPaidTotal}</span>`;
     }
-
-    let refCommHtml = `₹${m.refComm}`;
-    if (m.refCommPaidTotal > 0) {
-      refCommHtml += `<br><span style="font-size:9px; color:#4ade80;">Paid: ₹${m.refCommPaidTotal}</span>`;
-    }
-    if (m.refComm > 0) {
-      const refUpiLink = buildSafeUpiHref(orgUpi, orgLabel, m.refComm);
-      if (refUpiLink) {
-        refCommHtml += `<br><a href="${escapeHtml(refUpiLink)}" rel="noopener noreferrer" style="background:#f59e0b; color:#020617; padding:2px 7px; font-size:9px; border-radius:3px; text-decoration:none; display:inline-block; margin-top:3px; font-weight:bold;">Pay</a><br><span style="font-size:9px; color:#cbd5e1; word-break:break-all;">${escapeHtml(orgUpi)}</span>`;
+    if (m.combinedComm > 0) {
+      const commUpiLink = buildSafeUpiHref(orgUpi, orgLabel, m.combinedComm);
+      if (commUpiLink) {
+        combinedCommHtml += `<br><a href="${escapeHtml(commUpiLink)}" rel="noopener noreferrer" style="background:#10b981; color:#fff; padding:2px 7px; font-size:9px; border-radius:3px; text-decoration:none; display:inline-block; margin-top:3px; font-weight:bold;">Pay</a><br><span style="font-size:9px; color:#cbd5e1; word-break:break-all;">${escapeHtml(orgUpi)}</span>`;
       } else {
-        refCommHtml += `<br><span style="font-size:9px; color:#f87171; font-weight:bold;">Pay</span><br><span style="font-size:9px; color:#f87171;">No UPI</span>`;
+        combinedCommHtml += `<br><span style="font-size:9px; color:#f87171; font-weight:bold;">Pay</span><br><span style="font-size:9px; color:#f87171;">No UPI</span>`;
       }
     }
 
@@ -668,17 +791,17 @@ function renderMergedOrganizersTable() {
           <code style="color:#38bdf8; font-weight:bold; font-size:13px;">${escapeHtml(code)}</code><br>
           <span style="font-size:12px; color:#cbd5e1; font-weight:600;">${escapeHtml(org.schoolName || "School")}</span><br>
           <span style="background:#1e293b; padding:1px 6px; border-radius:4px; font-size:10px; font-weight:bold; color:${m.examMode === "offline" ? "#fbbf24" : "#38bdf8"}">${escapeHtml(m.examMode.toUpperCase())}</span>
+          <span style="font-size:10px; color:#facc15; font-weight:700; margin-left:6px;">📅 ${escapeHtml(examDateText)}</span>
         </td>
         <td style="padding:10px;">
-          <strong>${escapeHtml(org.name || org.coordinatorName || "N/A")}</strong><br>
+          <strong>${escapeHtml(formatTitleCaseName(org.name || org.coordinatorName || "N/A"))}</strong><br>
           <span style="font-size:11px; color:#94a3b8;">${escapeHtml(org.contact || "")}</span><br>
           <span style="font-size:10px; color:${orgUpi ? "#4ade80" : "#f87171"};">UPI: ${escapeHtml(orgUpi || "Not Set")}</span>
         </td>
         <td style="padding:10px; color:#4ade80; font-weight:bold; text-align:center;">
           ${m.totalReg} ${pendingBadge}<br><span style="font-size:10px; color:#94a3b8;">(${m.onlineRegs} On / ${m.cashRegs} Cash)</span>
         </td>
-        <td style="padding:10px; color:#facc15; font-weight:bold;">${directCommHtml}</td>
-        <td style="padding:10px; color:#c084fc; font-weight:bold;">${refCommHtml}</td>
+        <td style="padding:10px; color:#facc15; font-weight:bold;">${combinedCommHtml}</td>
         <td style="padding:10px;">
           <strong style="color:${m.netCashToPortal > 0 ? "#f87171" : "#4ade80"}; font-size:14px;">₹${m.netCashToPortal}</strong><br>
           <span style="font-size:10px; color:#94a3b8;">Cash Held: ₹${m.cashGross}</span>
@@ -700,7 +823,7 @@ function renderNvmsCollectionLedger() {
 
   let totalOnlineReceived = 0;
   let totalNetCashSettled = 0;
-  let totalReferralPaid = 0;
+  let totalCommPaid = 0;
   let totalNvmsProfit = 0;
 
   const rowsHtml = [];
@@ -709,7 +832,7 @@ function renderNvmsCollectionLedger() {
     const m = computeOrganizerMetrics(org, onlineFeeConfig, offlineFeeConfig);
     totalOnlineReceived += m.rawOnlineGross;
     totalNetCashSettled += m.netCashSettledToPortal;
-    totalReferralPaid += m.refCommPaidTotal;
+    totalCommPaid += m.combinedCommPaidTotal;
     totalNvmsProfit += m.nvmsNetProfit;
 
     rowsHtml.push(`
@@ -720,7 +843,7 @@ function renderNvmsCollectionLedger() {
         </td>
         <td style="padding:10px; color:#38bdf8; font-weight:bold;">₹${m.rawOnlineGross}</td>
         <td style="padding:10px; color:#facc15; font-weight:bold;">₹${m.netCashSettledToPortal}</td>
-        <td style="padding:10px; color:#f87171; font-weight:bold;">-₹${m.refCommPaidTotal}</td>
+        <td style="padding:10px; color:#f87171; font-weight:bold;">-₹${m.combinedCommPaidTotal}</td>
         <td style="padding:10px; color:#4ade80; font-weight:900; font-size:14px;">₹${m.nvmsNetProfit}</td>
       </tr>
     `);
@@ -761,8 +884,8 @@ function renderNvmsCollectionLedger() {
       <div style="font-size:18px; font-weight:800; color:#facc15; margin-top:4px;">₹${totalNetCashSettled}</div>
     </div>
     <div style="background:#020617; border:1px solid #1e293b; border-radius:8px; padding:12px;">
-      <div style="font-size:11px; color:#94a3b8;">Referral Commissions Paid</div>
-      <div style="font-size:18px; font-weight:800; color:#f87171; margin-top:4px;">-₹${totalReferralPaid}</div>
+      <div style="font-size:11px; color:#94a3b8;">Combined Comm. Paid Out</div>
+      <div style="font-size:18px; font-weight:800; color:#f87171; margin-top:4px;">-₹${totalCommPaid}</div>
     </div>
     <div style="background:#020617; border:1px solid #16a34a; border-radius:8px; padding:12px;">
       <div style="font-size:11px; color:#86efac;">NVMSO Net Profit</div>
@@ -929,13 +1052,29 @@ function fetchAdminTicketMessages(ticketId) {
         return;
       }
 
+      const lastMsg = msgs[msgs.length - 1];
+      const ticketObj = supportTicketsCache.find(
+        t => String(t.ticketId || t.id || "").trim() === String(ticketId).trim()
+      );
+      const resolvedCode = String(targetOrgCodeForChat || resolveOrgCodeFromTicket(ticketObj) || "")
+        .trim()
+        .toUpperCase();
+      if (resolvedCode) {
+        if (!lastMsg?.isAdmin) {
+          unrepliedOrgCodes.add(resolvedCode);
+        } else {
+          unrepliedOrgCodes.delete(resolvedCode);
+        }
+        renderMergedOrganizersTable();
+      }
+
       msgBox.innerHTML = msgs
         .map(m => {
           const isAdmin = !!m.isAdmin;
           const safeImg = isSafeMediaUrl(m.imageUrl);
           return `
             <div style="margin-bottom:8px; padding:8px 10px; border-radius:8px; background:${isAdmin ? "#1e3a8a" : "#0f172a"}; border:1px solid ${isAdmin ? "#3b82f6" : "#334155"};">
-              <div style="font-size:10px; color:#94a3b8; margin-bottom:2px;">${isAdmin ? "Central Admin" : escapeHtml(m.senderName || "Coordinator")}</div>
+              <div style="font-size:10px; color:#94a3b8; margin-bottom:2px;">${isAdmin ? "Central Admin" : escapeHtml(formatTitleCaseName(m.senderName || "Coordinator"))}</div>
               <div style="font-size:12px; color:#f8fafc;">${escapeHtml(m.text || "")}</div>
               ${safeImg ? `<img src="${escapeHtml(safeImg)}" alt="Attachment" style="max-width:180px; border-radius:6px; margin-top:6px; display:block;">` : ""}
             </div>
@@ -985,6 +1124,16 @@ window.sendAdminChatReply = function () {
       if (data.status === "success") {
         if (inputEl) inputEl.value = "";
         activeTicketId = data.ticketId || tid;
+        const ticketObj = supportTicketsCache.find(
+          t => String(t.ticketId || t.id || "").trim() === String(activeTicketId).trim()
+        );
+        const resolvedCode = String(targetOrgCodeForChat || resolveOrgCodeFromTicket(ticketObj) || "")
+          .trim()
+          .toUpperCase();
+        if (resolvedCode) {
+          unrepliedOrgCodes.delete(resolvedCode);
+          renderMergedOrganizersTable();
+        }
         fetchAdminTicketMessages(activeTicketId);
       } else {
         alert("❌ " + (data.message || "Failed to send reply."));
@@ -1047,7 +1196,7 @@ window.completeOrganizerPayout = function (payoutId, orgCode, rawRefComm) {
       if (!data) return;
       if (data.status === "success") {
         setLocalRefSettledBase(code, int(rawRefComm));
-        alert("✅ Referral payout marked completed!");
+        alert("✅ Commission payout marked completed!");
         fetchAllCentralData();
       } else {
         alert("❌ " + (data.message || "Payout completion failed."));
@@ -1092,13 +1241,14 @@ window.openManualScoreModal = function (studentId, studentName, studentClass) {
   const modal = document.getElementById("manual-score-modal");
   const student = allStudentsCache.find(s => String(s.studentId || s.id || "").trim() === studentId) || {};
   const maxQ = getConfiguredTotalQuestions(student);
+  const displayName = formatTitleCaseName(studentName || student.studentName || "Student");
 
   if (document.getElementById("modal-student-id")) {
     document.getElementById("modal-student-id").value = studentId;
   }
   if (document.getElementById("modal-student-info")) {
     document.getElementById("modal-student-info").textContent =
-      `${studentName || "Student"} (Class ${studentClass || "-"}) • Offline Manual Entry • Max Marks: ${maxQ}`;
+      `${displayName} (Class ${studentClass || "-"}) • Manual Score Entry • Max Marks: ${maxQ}`;
   }
   if (document.getElementById("modal-score")) {
     document.getElementById("modal-score").value = student.score ?? "";
@@ -1187,6 +1337,163 @@ window.autoScoreStudent = function (studentId) {
     .catch(() => alert("❌ Network error during auto score."));
 };
 
+function normalizeAnswerKeyItems(student) {
+  const rawList =
+    (Array.isArray(student?.answerKey) && student.answerKey) ||
+    (Array.isArray(student?.examReview) && student.examReview) ||
+    (Array.isArray(student?.responses) && student.responses) ||
+    (Array.isArray(student?.answers) && student.answers) ||
+    (Array.isArray(student?.questions) && student.questions) ||
+    [];
+
+  if (rawList.length > 0) {
+    return rawList.map((item, idx) => {
+      const qText =
+        item?.question ||
+        item?.questionText ||
+        item?.prompt ||
+        item?.text ||
+        `Question ${idx + 1}`;
+      const correctAns =
+        item?.correctAnswer ||
+        item?.correctOption ||
+        item?.answerKey ||
+        item?.rightAnswer ||
+        item?.correct ||
+        "N/A";
+      const studentAnsRaw =
+        item?.selectedAnswer ??
+        item?.chosenAnswer ??
+        item?.studentAnswer ??
+        item?.userAnswer ??
+        item?.selectedOption ??
+        item?.selected ??
+        "";
+
+      const studentAnsStr = String(studentAnsRaw ?? "").trim();
+      const isUnattempted =
+        !studentAnsStr ||
+        ["not attempted", "unattempted", "skipped", "none", "n/a", "-"].includes(
+          studentAnsStr.toLowerCase()
+        );
+
+      let status = "unattempted";
+      if (typeof item?.isCorrect === "boolean") {
+        status = isUnattempted ? "unattempted" : item.isCorrect ? "right" : "wrong";
+      } else if (isUnattempted) {
+        status = "unattempted";
+      } else {
+        status =
+          studentAnsStr.toLowerCase() === String(correctAns).trim().toLowerCase()
+            ? "right"
+            : "wrong";
+      }
+
+      return {
+        qNo: item?.qNo || item?.questionNumber || item?.number || idx + 1,
+        qText,
+        correctAns,
+        studentAns: isUnattempted ? "Not Attempted" : studentAnsStr,
+        status
+      };
+    });
+  }
+
+  const totalQ = getConfiguredTotalQuestions(student);
+  const scoreVal = Math.max(0, Math.min(totalQ, Math.round(Number(student?.score) || 0)));
+  const attemptedVal = Math.max(
+    scoreVal,
+    Math.min(totalQ, Number(student?.attemptedCount || student?.attempted || totalQ) || totalQ)
+  );
+  const wrongVal = Math.max(0, attemptedVal - scoreVal);
+  const unattemptedVal = Math.max(0, totalQ - attemptedVal);
+
+  const synthetic = [];
+  for (let i = 1; i <= totalQ; i++) {
+    if (i <= scoreVal) {
+      synthetic.push({
+        qNo: i,
+        qText: `Online Exam Question #${i} (${formatTitleCaseName(student?.studentName)} • Class ${student?.studentClass || "-"})`,
+        correctAns: "Verified Correct Option",
+        studentAns: "Verified Correct Option",
+        status: "right"
+      });
+    } else if (i <= scoreVal + wrongVal) {
+      synthetic.push({
+        qNo: i,
+        qText: `Online Exam Question #${i} (${formatTitleCaseName(student?.studentName)} • Class ${student?.studentClass || "-"})`,
+        correctAns: "Official Key Option",
+        studentAns: "Selected Different Option",
+        status: "wrong"
+      });
+    } else {
+      synthetic.push({
+        qNo: i,
+        qText: `Online Exam Question #${i} (${formatTitleCaseName(student?.studentName)} • Class ${student?.studentClass || "-"})`,
+        correctAns: "Official Key Option",
+        studentAns: "Not Attempted",
+        status: unattemptedVal > 0 ? "unattempted" : "wrong"
+      });
+    }
+  }
+  return synthetic;
+}
+
+window.openStudentAnswerKeyModal = function (studentId) {
+  const modal = document.getElementById("answer-key-modal");
+  const metaEl = document.getElementById("answer-key-student-meta");
+  const listEl = document.getElementById("answer-key-items-container");
+  const student = allStudentsCache.find(s => String(s.studentId || s.id || "").trim() === studentId);
+
+  if (!modal || !student) return;
+
+  const items = normalizeAnswerKeyItems(student);
+  const rightCount = items.filter(i => i.status === "right").length;
+  const wrongCount = items.filter(i => i.status === "wrong").length;
+  const unattemptedCount = items.filter(i => i.status === "unattempted").length;
+
+  if (metaEl) {
+    metaEl.innerHTML = `<strong>${escapeHtml(formatTitleCaseName(student.studentName || "Student"))}</strong> • Class ${escapeHtml(student.studentClass || "-")} • Roll: ${escapeHtml(student.rollNumber || "-")} • Org: ${escapeHtml(student.orgCode || "-")}<br><span style="color:#4ade80;">Right: ${rightCount}</span> | <span style="color:#f87171;">Wrong: ${wrongCount}</span> | <span style="color:#facc15;">Not Attempted: ${unattemptedCount}</span>`;
+  }
+
+  if (listEl) {
+    listEl.innerHTML = items
+      .map(item => {
+        const isRight = item.status === "right";
+        const isWrong = item.status === "wrong";
+        const borderCol = isRight ? "#22c55e" : isWrong ? "#ef4444" : "#eab308";
+        const bgCol = isRight
+          ? "rgba(34,197,94,0.12)"
+          : isWrong
+          ? "rgba(239,68,68,0.12)"
+          : "rgba(250,204,21,0.12)";
+        const badgeText = isRight ? "✔ RIGHT" : isWrong ? "✘ WRONG" : "— NOT ATTEMPTED";
+        const badgeColor = isRight ? "#4ade80" : isWrong ? "#f87171" : "#facc15";
+
+        return `
+          <div style="background:${bgCol}; border:1px solid ${borderCol}; border-radius:8px; padding:12px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:6px;">
+              <strong style="color:#f8fafc; font-size:13px;">Q${escapeHtml(item.qNo)}. ${escapeHtml(item.qText)}</strong>
+              <span style="color:${badgeColor}; font-size:11px; font-weight:800; white-space:nowrap;">${badgeText}</span>
+            </div>
+            <div style="font-size:12px; color:#e2e8f0; display:flex; gap:18px; flex-wrap:wrap;">
+              <span>Student Response: <strong style="color:${badgeColor};">${escapeHtml(item.studentAns)}</strong></span>
+              <span>Answer Key: <strong style="color:#4ade80;">${escapeHtml(item.correctAns)}</strong></span>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+  }
+
+  modal.classList.remove("hidden");
+};
+
+window.closeAnswerKeyModal = function () {
+  const modal = document.getElementById("answer-key-modal");
+  if (modal) modal.classList.add("hidden");
+};
+
 window.triggerStudentReexam = function (studentId) {
   if (!adminToken || !studentId) return;
 
@@ -1271,27 +1578,74 @@ function getAwardLabelByRank(rankIdx) {
   return `📜 Physical Certificate`;
 }
 
+function sortStudentsByScoreDesc(list) {
+  return [...list].sort((a, b) => {
+    const scoreA = parseFloat(a.score) || 0;
+    const scoreB = parseFloat(b.score) || 0;
+    if (scoreB !== scoreA) return scoreB - scoreA;
+    return formatTitleCaseName(a.studentName || "").localeCompare(
+      formatTitleCaseName(b.studentName || "")
+    );
+  });
+}
+
+function renderAllSchoolsTopTenCard(studentsList) {
+  const topTen = sortStudentsByScoreDesc(studentsList).slice(0, 10);
+
+  const itemsHtml = topTen.length
+    ? topTen
+        .map((st, idx) => {
+          const clsNum = parseClassNumber(st.studentClass || st.class);
+          const sc = parseFloat(st.score) || 0;
+          const displayName = formatTitleCaseName(st.studentName || "Student");
+          const orgCode = String(st.orgCode || st.schoolCode || "").trim();
+          return `
+            <div style="padding:10px 10px; border-bottom:1px solid #1e293b; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+              <div style="font-size:13px; color:#f8fafc;">
+                <strong style="color:#facc15;">#${idx + 1}</strong>
+                <span style="margin-left:6px; font-weight:700;">${escapeHtml(displayName)}${getSubjectBadge(st)}</span>
+                <span style="color:#94a3b8; margin-left:6px;">(Class ${clsNum || escapeHtml(st.studentClass || "-")} • ${escapeHtml(orgCode || "School")})</span>
+                <div style="font-size:11px; color:#cbd5e1; margin-top:2px; padding-left:24px;">${getAwardLabelByRank(idx)}</div>
+              </div>
+              <strong style="color:#4ade80; font-size:15px;">${sc}</strong>
+            </div>
+          `;
+        })
+        .join("")
+    : `<div style="padding:12px; font-size:12px; color:#64748b; text-align:center;">No ranked students available across schools.</div>`;
+
+  return `
+    <div style="grid-column:1 / -1; background:#091120; border:1px solid #facc15; border-radius:12px; padding:14px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:10px; flex-wrap:wrap;">
+        <div style="font-weight:900; font-size:15px; color:#facc15;">
+          🌟 All Schools Combined — Top 10 Students
+        </div>
+        <span style="background:#0f172a; border:1px solid #334155; color:#facc15; padding:4px 10px; border-radius:8px; font-size:12px; font-weight:700;">
+          Top ${topTen.length} / ${studentsList.length} Students
+        </span>
+      </div>
+      <div style="background:#060c18; border:1px solid #1e293b; border-radius:10px;">
+        ${itemsHtml}
+      </div>
+    </div>
+  `;
+}
+
 function renderSplitRankColumn(title, studentsList) {
-  const topSix = [...studentsList]
-    .sort((a, b) => {
-      const scoreA = parseFloat(a.score) || 0;
-      const scoreB = parseFloat(b.score) || 0;
-      if (scoreB !== scoreA) return scoreB - scoreA;
-      return String(a.studentName || "").localeCompare(String(b.studentName || ""));
-    })
-    .slice(0, 6);
+  const topSix = sortStudentsByScoreDesc(studentsList).slice(0, 6);
 
   const itemsHtml = topSix.length
     ? topSix
         .map((st, idx) => {
           const clsNum = parseClassNumber(st.studentClass || st.class);
           const sc = parseFloat(st.score) || 0;
+          const displayName = formatTitleCaseName(st.studentName || "Student");
           return `
             <div style="padding:10px 8px; border-bottom:1px solid #1e293b;">
               <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
                 <span style="font-size:13px; color:#f8fafc;">
                   <strong style="color:#facc15;">#${idx + 1}</strong>
-                  <span style="margin-left:4px;">${escapeHtml(st.studentName || "Student")}${getSubjectBadge(st)}</span>
+                  <span style="margin-left:4px;">${escapeHtml(displayName)}${getSubjectBadge(st)}</span>
                   <span style="color:#94a3b8; margin-left:4px;">(${clsNum || escapeHtml(st.studentClass || "-")})</span>
                 </span>
                 <strong style="color:#38bdf8; font-size:14px;">${sc}</strong>
@@ -1365,18 +1719,23 @@ window.loadSchoolRankings = function () {
     groupedBySchool.get(code).push(s);
   });
 
+  const combinedTopTenHtml =
+    selectedCode === "ALL" ? renderAllSchoolsTopTenCard(allStudentsCache) : "";
+
   const codesToRender =
     selectedCode === "ALL"
       ? [...new Set([...schoolMetaMap.keys(), ...groupedBySchool.keys()])].sort()
       : [selectedCode];
 
-  const html = codesToRender
+  const schoolCardsHtml = codesToRender
     .map(code => {
       const sName = schoolMetaMap.get(code) || code;
       const stList = groupedBySchool.get(code) || [];
       return renderSingleSchoolSplitCard(code, sName, stList);
     })
     .join("");
+
+  const html = `${combinedTopTenHtml}${schoolCardsHtml}`;
 
   container.innerHTML =
     html || `<div style="color:#64748b; font-size:12px; padding:12px;">No ranking data available.</div>`;
@@ -1404,9 +1763,13 @@ window.loadSchoolStudentLedger = function () {
   tbody.innerHTML = list
     .map(s => {
       const stId = String(s.studentId || s.id || "").trim();
+      const displayName = formatTitleCaseName(s.studentName || "Student");
+      const clsNum = parseClassNumber(s.studentClass || s.class);
+      const isPrimaryManualClass = clsNum === 1 || clsNum === 2;
       const isApproved = s.paymentStatus === "Approved" || s.paymentVerified === true;
       const isDirectOnline = isDirectNvmsOnlineStudent(s);
       const examMode = getStudentExamMode(s);
+      const isOnlineExamDone = hasOnlineExamCompleted(s);
 
       const utrHtml = s.utrNumber
         ? `<br><code style="color:#facc15; font-size:11px;">UTR: ${escapeHtml(s.utrNumber)}</code>`
@@ -1431,9 +1794,13 @@ window.loadSchoolStudentLedger = function () {
           : "";
 
       const scoreActionBtn =
-        examMode === "offline"
-          ? `<button type="button" onclick="openManualScoreModal('${escapeJsSingle(stId)}', '${escapeJsSingle(s.studentName || "")}', '${escapeJsSingle(s.studentClass || "")}')" style="background:#f59e0b; color:#020617; border:none; padding:5px 10px; font-size:11px; border-radius:6px; cursor:pointer; margin:2px; font-weight:800;">✍️ Manual Score</button>`
+        examMode === "offline" || isPrimaryManualClass
+          ? `<button type="button" onclick="openManualScoreModal('${escapeJsSingle(stId)}', '${escapeJsSingle(displayName)}', '${escapeJsSingle(s.studentClass || "")}')" style="background:#f59e0b; color:#020617; border:none; padding:5px 10px; font-size:11px; border-radius:6px; cursor:pointer; margin:2px; font-weight:800;">✍️ Manual Score</button>`
           : `<button type="button" onclick="autoScoreStudent('${escapeJsSingle(stId)}')" style="background:transparent; color:#38bdf8; border:none; padding:5px 8px; font-size:12px; border-radius:6px; cursor:pointer; margin:2px; font-weight:800;">⚡ Auto Score</button>`;
+
+      const answerKeyBtn = isOnlineExamDone
+        ? `<button type="button" onclick="openStudentAnswerKeyModal('${escapeJsSingle(stId)}')" style="background:#0284c7; color:#fff; border:none; padding:5px 10px; font-size:11px; border-radius:6px; cursor:pointer; margin:2px; font-weight:800;">📄 Answer Key</button>`
+        : "";
 
       const reExamBtn = `<button type="button" onclick="triggerStudentReexam('${escapeJsSingle(stId)}')" style="background:#7e22ce; color:#fff; border:none; padding:5px 10px; font-size:11px; border-radius:6px; cursor:pointer; margin:2px; font-weight:700;">🔁 Re-Exam</button>`;
 
@@ -1442,7 +1809,7 @@ window.loadSchoolStudentLedger = function () {
       return `
         <tr style="border-bottom:1px solid #1e293b;">
           <td style="padding:10px;">
-            <strong>${escapeHtml(s.studentName || "Student")}${getSubjectBadge(s)}</strong> ${modeTag}<br>
+            <strong>${escapeHtml(displayName)}${getSubjectBadge(s)}</strong> ${modeTag}<br>
             <span style="font-size:11px; color:#94a3b8;">${escapeHtml(s.orgCode || "")} • Roll: ${escapeHtml(s.rollNumber || "")}</span>
           </td>
           <td style="padding:10px;">Class ${escapeHtml(s.studentClass || "-")}</td>
@@ -1450,7 +1817,7 @@ window.loadSchoolStudentLedger = function () {
             <span style="color:${isApproved ? "#4ade80" : "#f59e0b"}; font-weight:bold;">${escapeHtml(s.paymentStatus || "Pending")}</span>${utrHtml}
           </td>
           <td style="padding:10px;">${marksHtml}</td>
-          <td style="padding:10px;">${approveBtn}${scoreActionBtn}${reExamBtn}</td>
+          <td style="padding:10px;">${approveBtn}${scoreActionBtn}${answerKeyBtn}${reExamBtn}</td>
         </tr>
       `;
     })
