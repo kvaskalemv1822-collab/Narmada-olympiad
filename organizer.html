@@ -280,6 +280,13 @@
           </div>
           <button type="button" id="btn-request-ref-payout" onclick="submitOrganizerPayoutRequest()" class="btn-primary" style="background:#c084fc; color:#020617; width:auto; padding:12px 18px; cursor:pointer;">💸 Request Referral Payout</button>
         </div>
+        <div id="org-settlement-utr-box" class="hidden" style="margin-top:14px; padding-top:14px; border-top:1px dashed #334155;">
+          <label for="org-settlement-utr-input" style="color:#38bdf8;">Settlement UTR Reference Number (After Paying to NVMS):</label>
+          <div style="display:flex; flex-wrap:wrap; gap:10px; margin-top:6px;">
+            <input type="text" id="org-settlement-utr-input" placeholder="Enter 12-digit UTR number" style="flex:1; min-width:220px;">
+            <button type="button" id="btn-submit-settlement-utr" onclick="submitOrganizerSettlementUtr()" class="btn-primary" style="background:#0284c7; color:#fff; width:auto; padding:10px 16px; cursor:pointer;">✅ Submit Settlement UTR</button>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -330,6 +337,6 @@
   </div>
 </div>
 
-<script src="organizer.js?v=49"></script>
+<script src="organizer.js?v=50"></script>
 </body>
 </html>
