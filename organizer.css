@@ -74,6 +74,13 @@ textarea {
   transition: border-color 0.2s ease;
 }
 
+input[type="checkbox"],
+input[type="radio"] {
+  width: auto;
+  padding: 0;
+  accent-color: #38bdf8;
+}
+
 input:focus,
 select:focus,
 textarea:focus {
@@ -212,6 +219,7 @@ hr {
   min-width: 18px;
   height: 18px;
   padding: 0 5px;
+  margin-left: 6px;
   border-radius: 999px;
   background: #25d366;
   color: #020617;
@@ -220,6 +228,7 @@ hr {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  vertical-align: middle;
   border: 1.5px solid #0f172a;
 }
 
