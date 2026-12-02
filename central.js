@@ -21,6 +21,18 @@ function int(val) {
   return Math.floor(Number(val) || 0);
 }
 
+function fmtNum(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return "0";
+  return Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100);
+}
+
+function fmtSignedNum(val) {
+  const n = Number(val) || 0;
+  if (n < 0) return `-${fmtNum(Math.abs(n))}`;
+  return fmtNum(n);
+}
+
 function escapeHtml(str) {
   return String(str ?? "")
     .replace(/&/g, "&amp;")
@@ -76,6 +88,36 @@ function formatExamDateDisplay(org) {
     });
   }
   return rawDate;
+}
+
+function formatMessageTime(msg) {
+  const raw = msg?.timestamp || msg?.createdAt || msg?.time || msg?.sentAt;
+  if (!raw) return "";
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return String(raw).slice(0, 12);
+  return d.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true });
+}
+
+function isOrganizerPrincipalApproved(org) {
+  if (!org || typeof org !== "object") return false;
+  if (
+    org.principalApproved === true ||
+    org.isPrincipalApproved === true ||
+    org.principalVerified === true ||
+    org.approvedByPrincipal === true
+  ) {
+    return true;
+  }
+  const statusVal = String(
+    org.principalApprovalStatus ||
+      org.principalApproval ||
+      org.principalStatus ||
+      ""
+  )
+    .trim()
+    .toLowerCase();
+
+  return ["approved", "verified", "yes", "true", "done"].includes(statusVal);
 }
 
 function isSafeMediaUrl(url) {
@@ -313,7 +355,45 @@ function computeOrganizerMetrics(org, onlineFeeConfig, offlineFeeConfig) {
   };
 }
 
+function updateNvmsNetProfitDisplay() {
+  const profitEl = document.getElementById("nvmso-net-profit-value");
+  if (!profitEl) return;
+
+  const onlineFeeConfig = Number(document.getElementById("cfg-online-fee")?.value) || 100;
+  const offlineFeeConfig = Number(document.getElementById("cfg-offline-fee")?.value) || 120;
+
+  let totalOnlineReceived = 0;
+  let totalNetCashSettled = 0;
+  let totalRefCommPaid = 0;
+
+  allOrganizersCache.forEach(org => {
+    const m = computeOrganizerMetrics(org, onlineFeeConfig, offlineFeeConfig);
+    totalOnlineReceived += m.rawOnlineGross;
+    totalNetCashSettled += m.netCashSettledToPortal;
+    totalRefCommPaid += m.refCommPaidTotal;
+  });
+
+  const knownCodes = new Set(
+    allOrganizersCache.map(o => String(o.code || o.orgCode || "").trim().toUpperCase())
+  );
+  const unmappedOnlineStudents = allStudentsCache.filter(
+    s =>
+      (s.paymentStatus === "Approved" || s.paymentVerified === true) &&
+      String(s.paymentMode || "online").toLowerCase() === "online" &&
+      !knownCodes.has(String(s.orgCode || "").trim().toUpperCase())
+  );
+
+  if (unmappedOnlineStudents.length > 0) {
+    totalOnlineReceived += unmappedOnlineStudents.length * onlineFeeConfig;
+  }
+
+  const netProfit = Math.max(0, totalOnlineReceived + totalNetCashSettled - totalRefCommPaid);
+  profitEl.textContent = fmtNum(netProfit);
+}
+
 document.addEventListener("DOMContentLoaded", () => {
+  updateNvmsNetProfitDisplay();
+
   if (sessionStorage.getItem("nvmso_admin_logged") === "true" && adminToken) {
     const loginScreen = document.getElementById("admin-login-screen");
     const mainContainer = document.getElementById("admin-main-container");
@@ -480,8 +560,11 @@ function initializeCentralPanelData() {
             if (adminToken) {
               fetchAllCentralData();
               syncUnrepliedOrganizerChats();
+              if (isChatActivatedByClick && activeTicketId && !activeTicketId.startsWith("TICKET_")) {
+                fetchAdminTicketMessages(activeTicketId);
+              }
             }
-          }, 12000);
+          }, 8000);
         }
       }
     })
@@ -563,7 +646,7 @@ window.saveGlobalConfig = async () => {
         centralPortalConfig = { ...centralPortalConfig, ...payload };
         alert("✅ Command Dispatched: Portal phases, question count, and paper time limit updated!");
         renderMergedOrganizersTable();
-        renderNvmsCollectionLedger();
+        updateNvmsNetProfitDisplay();
         loadSchoolRankings();
         loadSchoolStudentLedger();
       } else {
@@ -611,7 +694,7 @@ function fetchAllCentralData() {
       }
 
       renderMergedOrganizersTable();
-      renderNvmsCollectionLedger();
+      updateNvmsNetProfitDisplay();
       populateSchoolDropdowns();
       loadSchoolRankings();
       loadSchoolStudentLedger();
@@ -620,29 +703,69 @@ function fetchAllCentralData() {
 }
 
 function resolveOrgCodeFromTicket(ticket) {
-  const direct = String(ticket?.orgCode || ticket?.code || "").trim().toUpperCase();
+  const direct = String(
+    ticket?.orgCode ||
+      ticket?.code ||
+      ticket?.schoolCode ||
+      ticket?.organizerCode ||
+      ""
+  )
+    .trim()
+    .toUpperCase();
   if (direct) return direct;
-  const tid = String(ticket?.ticketId || ticket?.id || "").trim().toUpperCase();
+
+  const searchBlob = `${ticket?.ticketId || ""} ${ticket?.id || ""} ${ticket?.senderName || ""} ${ticket?.schoolName || ""} ${ticket?.subject || ""}`.toUpperCase();
   const matchedOrg = allOrganizersCache.find(o => {
     const c = String(o.code || o.orgCode || "").trim().toUpperCase();
-    return c && (tid.includes(c) || String(ticket?.senderName || "").toUpperCase().includes(c));
+    const sName = String(o.schoolName || "").trim().toUpperCase();
+    return (c && searchBlob.includes(c)) || (sName.length > 3 && searchBlob.includes(sName));
   });
   return matchedOrg ? String(matchedOrg.code || matchedOrg.orgCode || "").trim().toUpperCase() : "";
 }
 
+function isMessageFromCoordinator(msg) {
+  if (!msg || typeof msg !== "object") return false;
+  if (msg.isAdmin === true || msg.fromAdmin === true) return false;
+  const senderRole = String(msg.senderRole || msg.role || msg.senderType || msg.from || "").trim().toLowerCase();
+  if (senderRole === "admin" || senderRole === "central" || senderRole === "system") return false;
+  if (senderRole === "organizer" || senderRole === "coordinator" || senderRole === "school") return true;
+  return !msg.isAdmin;
+}
+
 function ticketHasUnrepliedOrgMessage(ticket) {
-  if (ticket?.hasUnread === true || ticket?.needsReply === true || ticket?.unreplied === true) {
+  if (!ticket || typeof ticket !== "object") return false;
+  if (
+    ticket.hasUnread === true ||
+    ticket.unread === true ||
+    ticket.needsReply === true ||
+    ticket.unreplied === true
+  ) {
     return true;
   }
-  const status = String(ticket?.status || ticket?.lastSenderRole || ticket?.lastSender || "").toLowerCase();
-  if (status.includes("unreplied") || status.includes("pending") || status === "organizer" || status === "coordinator") {
+  const status = String(
+    ticket.status ||
+      ticket.lastSenderRole ||
+      ticket.lastSenderType ||
+      ticket.lastSender ||
+      ""
+  )
+    .trim()
+    .toLowerCase();
+
+  if (
+    status.includes("unreplied") ||
+    status.includes("open") ||
+    status === "organizer" ||
+    status === "coordinator" ||
+    status === "school"
+  ) {
     return true;
   }
-  if (Array.isArray(ticket?.messages) && ticket.messages.length > 0) {
+  if (Array.isArray(ticket.messages) && ticket.messages.length > 0) {
     const lastMsg = ticket.messages[ticket.messages.length - 1];
-    return !lastMsg?.isAdmin;
+    return isMessageFromCoordinator(lastMsg);
   }
-  return false;
+  return Boolean(String(ticket.lastMessage || ticket.message || "").trim());
 }
 
 async function syncUnrepliedOrganizerChats() {
@@ -662,40 +785,46 @@ async function syncUnrepliedOrganizerChats() {
     const queries = Array.isArray(data.queries) ? data.queries : [];
     supportTicketsCache = queries;
 
-    const candidateTickets = queries.filter(t => ticketHasUnrepliedOrgMessage(t));
-    const ticketsToInspect = candidateTickets.slice(0, 15);
+    const nextBlinkCodes = new Set();
+    const ticketsToInspect = queries.slice(0, 30);
 
-    const inspected = await Promise.all(
+    await Promise.all(
       ticketsToInspect.map(async t => {
         const orgCode = resolveOrgCodeFromTicket(t);
+        if (!orgCode) return;
+
+        if (isChatActivatedByClick && targetOrgCodeForChat === orgCode) {
+          return;
+        }
+
         const tid = String(t.ticketId || t.id || "").trim();
-        if (!orgCode) return null;
+        let shouldBlink = ticketHasUnrepliedOrgMessage(t);
 
-        if (!tid) return { orgCode, needsBlink: true };
+        if (tid) {
+          try {
+            const mRes = await fetch(
+              `${SERVER_URL}/api/admin/query_messages?ticketId=${encodeURIComponent(tid)}`,
+              { method: "GET", headers: getAdminHeaders(false) }
+            );
+            if (mRes.ok) {
+              const mData = await mRes.json().catch(() => ({}));
+              const msgs = Array.isArray(mData.messages) ? mData.messages : [];
+              if (msgs.length > 0) {
+                const lastMsg = msgs[msgs.length - 1];
+                shouldBlink = isMessageFromCoordinator(lastMsg);
+              }
+            }
+          } catch (_) {}
+        }
 
-        try {
-          const mRes = await fetch(
-            `${SERVER_URL}/api/admin/query_messages?ticketId=${encodeURIComponent(tid)}`,
-            { method: "GET", headers: getAdminHeaders(false) }
-          );
-          if (!mRes.ok) return { orgCode, needsBlink: true };
-          const mData = await mRes.json().catch(() => ({}));
-          const msgs = Array.isArray(mData.messages) ? mData.messages : [];
-          if (!msgs.length) return { orgCode, needsBlink: false };
-          const lastMsg = msgs[msgs.length - 1];
-          return { orgCode, needsBlink: !lastMsg?.isAdmin };
-        } catch (_) {
-          return { orgCode, needsBlink: true };
+        if (shouldBlink) {
+          nextBlinkCodes.add(orgCode);
         }
       })
     );
 
     unrepliedOrgCodes.clear();
-    inspected.forEach(item => {
-      if (item && item.orgCode && item.needsBlink) {
-        unrepliedOrgCodes.add(item.orgCode);
-      }
-    });
+    nextBlinkCodes.forEach(c => unrepliedOrgCodes.add(c));
 
     renderMergedOrganizersTable();
   } catch (_) {}
@@ -707,7 +836,7 @@ function renderMergedOrganizersTable() {
 
   if (!allOrganizersCache.length) {
     tbody.innerHTML =
-      "<tr><td colspan='7' style='text-align:center; color:#64748b; padding:15px;'>No organizers registered yet.</td></tr>";
+      "<tr><td colspan='8' style='text-align:center; color:#64748b; padding:15px;'>No organizers registered yet.</td></tr>";
     return;
   }
 
@@ -720,6 +849,8 @@ function renderMergedOrganizersTable() {
     const code = m.code;
     const examDateText = formatExamDateDisplay(org);
     const needsChatBlink = unrepliedOrgCodes.has(code);
+    const isPrincipalOk = isOrganizerPrincipalApproved(org);
+    const orgCodeColor = isPrincipalOk ? "#38bdf8" : "#fb923c";
 
     const sett = pendingSettlementsCache.find(
       s => String(s.orgCode || "").trim().toUpperCase() === code
@@ -730,13 +861,13 @@ function renderMergedOrganizersTable() {
 
     let settCell =
       m.netCashToPortal === 0 && (m.isSettled || m.cashGross === 0)
-        ? "<span style='color:#4ade80; font-weight:bold;'>✔️ Settled (₹0 Due)</span>"
+        ? "<span style='color:#4ade80; font-weight:bold;'>✔️ Settled (0 Due)</span>"
         : "<span style='color:#f87171;'>Pending Settlement</span>";
 
     if (sett) {
-      settCell = `<code style="color:#facc15;">UTR: ${escapeHtml(sett.utrNumber)}<br>(₹${escapeHtml(sett.amount)})</code>`;
+      settCell = `<code style="color:#facc15;">UTR: ${escapeHtml(sett.utrNumber)}<br>(${fmtNum(sett.amount)})</code>`;
     } else if (payoutReq) {
-      settCell = `<code style="color:#c084fc;">Payout Req: ₹${escapeHtml(payoutReq.amount)}<br>(${escapeHtml(payoutReq.upiId || "")})</code>`;
+      settCell = `<code style="color:#c084fc;">Payout Req: ${fmtNum(payoutReq.amount)}<br>(${escapeHtml(payoutReq.upiId || "")})</code>`;
     }
 
     const actionButtons = [];
@@ -752,29 +883,29 @@ function renderMergedOrganizersTable() {
 
     if (m.combinedComm > 0) {
       actionButtons.push(
-        `<button type="button" onclick="completeOrganizerPayout('${escapeJsSingle(payoutReq?.id || "")}', '${escapeJsSingle(code)}', ${m.rawRefComm})" style="background:#f59e0b; color:#020617; border:none; padding:4px 8px; font-size:10px; border-radius:4px; font-weight:bold; cursor:pointer; margin-bottom:3px;">Pay Comm. (₹${m.combinedComm})</button>`
+        `<button type="button" onclick="completeOrganizerPayout('${escapeJsSingle(payoutReq?.id || "")}', '${escapeJsSingle(code)}', ${m.rawRefComm})" style="background:#f59e0b; color:#020617; border:none; padding:4px 8px; font-size:10px; border-radius:4px; font-weight:bold; cursor:pointer; margin-bottom:3px;">Pay Comm. (${fmtNum(m.combinedComm)})</button>`
       );
     }
 
-    const chatBlinkClass = needsChatBlink ? " org-chat-blink" : "";
+    const chatBlinkClass = needsChatBlink ? "org-chat-blink" : "";
     const chatLabel = needsChatBlink ? "💬 Chat (New)" : "💬 Chat";
     actionButtons.push(
-      `<button type="button" data-org-chat-btn="${escapeHtml(code)}" class="${chatBlinkClass.trim()}" onclick="openOrganizerChat('${escapeJsSingle(code)}')" style="background:#7e22ce; color:#fff; border:none; padding:4px 8px; font-size:10px; border-radius:4px; font-weight:bold; cursor:pointer;">${chatLabel}</button>`
+      `<button type="button" data-org-chat-btn="${escapeHtml(code)}" class="${chatBlinkClass}" onclick="openOrganizerChat('${escapeJsSingle(code)}')" style="background:#7e22ce; color:#fff; border:none; padding:4px 8px; font-size:10px; border-radius:4px; font-weight:bold; cursor:pointer;">${chatLabel}</button>`
     );
 
     const actionCell = actionButtons.join("<br>");
 
     const pendingBadge =
       m.pendingReviewCount > 0
-        ? `<br><span style="font-size:9px; color:#f59e0b; font-weight:bold;">(${m.pendingReviewCount} Pending)</span>`
+        ? `<br><span style="font-size:9px; color:#f59e0b; font-weight:bold;">(${fmtNum(m.pendingReviewCount)} Pending)</span>`
         : "";
 
     const orgUpi = getOrganizerPayoutUpi(org);
     const orgLabel = org.schoolName || "Organizer";
 
-    let combinedCommHtml = `₹${m.combinedComm}`;
+    let combinedCommHtml = `${fmtNum(m.combinedComm)}`;
     if (m.combinedCommPaidTotal > 0) {
-      combinedCommHtml += `<br><span style="font-size:9px; color:#4ade80;">Paid: ₹${m.combinedCommPaidTotal}</span>`;
+      combinedCommHtml += `<br><span style="font-size:9px; color:#4ade80;">Paid: ${fmtNum(m.combinedCommPaidTotal)}</span>`;
     }
     if (m.combinedComm > 0) {
       const commUpiLink = buildSafeUpiHref(orgUpi, orgLabel, m.combinedComm);
@@ -788,10 +919,12 @@ function renderMergedOrganizersTable() {
     tbody.innerHTML += `
       <tr style="border-bottom:1px solid #1e293b;">
         <td style="padding:10px;">
-          <code style="color:#38bdf8; font-weight:bold; font-size:13px;">${escapeHtml(code)}</code><br>
+          <code style="color:${orgCodeColor}; font-weight:900; font-size:13px;">${escapeHtml(code)}</code><br>
           <span style="font-size:12px; color:#cbd5e1; font-weight:600;">${escapeHtml(org.schoolName || "School")}</span><br>
           <span style="background:#1e293b; padding:1px 6px; border-radius:4px; font-size:10px; font-weight:bold; color:${m.examMode === "offline" ? "#fbbf24" : "#38bdf8"}">${escapeHtml(m.examMode.toUpperCase())}</span>
-          <span style="font-size:10px; color:#facc15; font-weight:700; margin-left:6px;">📅 ${escapeHtml(examDateText)}</span>
+        </td>
+        <td style="padding:10px; color:#facc15; font-weight:700; font-size:12px;">
+          ${escapeHtml(examDateText)}
         </td>
         <td style="padding:10px;">
           <strong>${escapeHtml(formatTitleCaseName(org.name || org.coordinatorName || "N/A"))}</strong><br>
@@ -799,12 +932,12 @@ function renderMergedOrganizersTable() {
           <span style="font-size:10px; color:${orgUpi ? "#4ade80" : "#f87171"};">UPI: ${escapeHtml(orgUpi || "Not Set")}</span>
         </td>
         <td style="padding:10px; color:#4ade80; font-weight:bold; text-align:center;">
-          ${m.totalReg} ${pendingBadge}<br><span style="font-size:10px; color:#94a3b8;">(${m.onlineRegs} On / ${m.cashRegs} Cash)</span>
+          ${fmtNum(m.totalReg)} ${pendingBadge}<br><span style="font-size:10px; color:#94a3b8;">(${fmtNum(m.onlineRegs)} On / ${fmtNum(m.cashRegs)} Cash)</span>
         </td>
         <td style="padding:10px; color:#facc15; font-weight:bold;">${combinedCommHtml}</td>
         <td style="padding:10px;">
-          <strong style="color:${m.netCashToPortal > 0 ? "#f87171" : "#4ade80"}; font-size:14px;">₹${m.netCashToPortal}</strong><br>
-          <span style="font-size:10px; color:#94a3b8;">Cash Held: ₹${m.cashGross}</span>
+          <strong style="color:${m.netCashToPortal > 0 ? "#f87171" : "#4ade80"}; font-size:14px;">${fmtNum(m.netCashToPortal)}</strong><br>
+          <span style="font-size:10px; color:#94a3b8;">Cash Held: ${fmtNum(m.cashGross)}</span>
         </td>
         <td style="padding:10px;">${settCell}</td>
         <td style="padding:10px;">${actionCell}</td>
@@ -813,89 +946,12 @@ function renderMergedOrganizersTable() {
   });
 }
 
-function renderNvmsCollectionLedger() {
-  const summaryEl = document.getElementById("nvms-profit-summary-cards");
-  const tbody = document.getElementById("nvms-collection-ledger-rows");
-  if (!summaryEl || !tbody) return;
-
-  const onlineFeeConfig = Number(document.getElementById("cfg-online-fee")?.value) || 100;
-  const offlineFeeConfig = Number(document.getElementById("cfg-offline-fee")?.value) || 120;
-
-  let totalOnlineReceived = 0;
-  let totalNetCashSettled = 0;
-  let totalCommPaid = 0;
-  let totalNvmsProfit = 0;
-
-  const rowsHtml = [];
-
-  allOrganizersCache.forEach(org => {
-    const m = computeOrganizerMetrics(org, onlineFeeConfig, offlineFeeConfig);
-    totalOnlineReceived += m.rawOnlineGross;
-    totalNetCashSettled += m.netCashSettledToPortal;
-    totalCommPaid += m.combinedCommPaidTotal;
-    totalNvmsProfit += m.nvmsNetProfit;
-
-    rowsHtml.push(`
-      <tr style="border-bottom:1px solid #1e293b;">
-        <td style="padding:10px;">
-          <code style="color:#38bdf8; font-weight:bold;">${escapeHtml(m.code)}</code>
-          <span style="color:#cbd5e1; margin-left:6px;">${escapeHtml(org.schoolName || "School")}</span>
-        </td>
-        <td style="padding:10px; color:#38bdf8; font-weight:bold;">₹${m.rawOnlineGross}</td>
-        <td style="padding:10px; color:#facc15; font-weight:bold;">₹${m.netCashSettledToPortal}</td>
-        <td style="padding:10px; color:#f87171; font-weight:bold;">-₹${m.combinedCommPaidTotal}</td>
-        <td style="padding:10px; color:#4ade80; font-weight:900; font-size:14px;">₹${m.nvmsNetProfit}</td>
-      </tr>
-    `);
-  });
-
-  const knownCodes = new Set(
-    allOrganizersCache.map(o => String(o.code || o.orgCode || "").trim().toUpperCase())
-  );
-  const unmappedOnlineStudents = allStudentsCache.filter(
-    s =>
-      (s.paymentStatus === "Approved" || s.paymentVerified === true) &&
-      String(s.paymentMode || "online").toLowerCase() === "online" &&
-      !knownCodes.has(String(s.orgCode || "").trim().toUpperCase())
-  );
-
-  if (unmappedOnlineStudents.length > 0) {
-    const extraOnline = unmappedOnlineStudents.length * onlineFeeConfig;
-    totalOnlineReceived += extraOnline;
-    totalNvmsProfit += extraOnline;
-    rowsHtml.push(`
-      <tr style="border-bottom:1px solid #1e293b;">
-        <td style="padding:10px;"><span style="color:#94a3b8;">Direct / Unassigned School</span></td>
-        <td style="padding:10px; color:#38bdf8; font-weight:bold;">₹${extraOnline}</td>
-        <td style="padding:10px; color:#94a3b8;">₹0</td>
-        <td style="padding:10px; color:#94a3b8;">₹0</td>
-        <td style="padding:10px; color:#4ade80; font-weight:900; font-size:14px;">₹${extraOnline}</td>
-      </tr>
-    `);
-  }
-
-  summaryEl.innerHTML = `
-    <div style="background:#020617; border:1px solid #1e293b; border-radius:8px; padding:12px;">
-      <div style="font-size:11px; color:#94a3b8;">Verified Online Received</div>
-      <div style="font-size:18px; font-weight:800; color:#38bdf8; margin-top:4px;">₹${totalOnlineReceived}</div>
-    </div>
-    <div style="background:#020617; border:1px solid #1e293b; border-radius:8px; padding:12px;">
-      <div style="font-size:11px; color:#94a3b8;">Net Cash Settled to NVMSO</div>
-      <div style="font-size:18px; font-weight:800; color:#facc15; margin-top:4px;">₹${totalNetCashSettled}</div>
-    </div>
-    <div style="background:#020617; border:1px solid #1e293b; border-radius:8px; padding:12px;">
-      <div style="font-size:11px; color:#94a3b8;">Combined Comm. Paid Out</div>
-      <div style="font-size:18px; font-weight:800; color:#f87171; margin-top:4px;">-₹${totalCommPaid}</div>
-    </div>
-    <div style="background:#020617; border:1px solid #16a34a; border-radius:8px; padding:12px;">
-      <div style="font-size:11px; color:#86efac;">NVMSO Net Profit</div>
-      <div style="font-size:20px; font-weight:900; color:#4ade80; margin-top:4px;">₹${totalNvmsProfit}</div>
-    </div>
-  `;
-
-  tbody.innerHTML = rowsHtml.length
-    ? rowsHtml.join("")
-    : "<tr><td colspan='5' style='text-align:center; color:#64748b; padding:15px;'>No verified collection recorded yet.</td></tr>";
+function getOrganizerDisplayLabel(orgCode) {
+  const code = String(orgCode || "").trim().toUpperCase();
+  const org = allOrganizersCache.find(o => String(o.code || o.orgCode || "").trim().toUpperCase() === code);
+  if (!org) return code;
+  const school = String(org.schoolName || "").trim();
+  return school ? `${code} • ${school}` : code;
 }
 
 window.openOrganizerChat = function (orgCode) {
@@ -903,13 +959,18 @@ window.openOrganizerChat = function (orgCode) {
   targetOrgCodeForChat = normalizedCode;
   isChatActivatedByClick = true;
 
+  if (normalizedCode) {
+    unrepliedOrgCodes.delete(normalizedCode);
+    renderMergedOrganizersTable();
+  }
+
   const selectEl = document.getElementById("admin-chat-ticket-select");
   const bannerEl = document.getElementById("admin-chat-target-banner");
   const msgBox = document.getElementById("admin-chat-messages");
   const inputEl = document.getElementById("admin-chat-reply-input");
 
   if (bannerEl) {
-    bannerEl.innerHTML = `Active Chat Target: <strong>${escapeHtml(normalizedCode)}</strong>`;
+    bannerEl.innerHTML = `Active Chat Target: <strong>${escapeHtml(getOrganizerDisplayLabel(normalizedCode))}</strong>`;
   }
 
   fetch(`${SERVER_URL}/api/admin/queries`, {
@@ -938,7 +999,7 @@ window.openOrganizerChat = function (orgCode) {
       if (selectEl) selectEl.innerHTML = opts;
 
       const matchedTicket = supportTicketsCache.find(t => {
-        const tOrg = String(t.orgCode || "").trim().toUpperCase();
+        const tOrg = resolveOrgCodeFromTicket(t);
         const tId = String(t.ticketId || t.id || "").trim().toUpperCase();
         return tOrg === normalizedCode || tId.includes(normalizedCode);
       });
@@ -952,7 +1013,7 @@ window.openOrganizerChat = function (orgCode) {
         activeTicketId = `TICKET_${normalizedCode}`;
         if (selectEl) selectEl.value = "";
         if (msgBox) {
-          msgBox.innerHTML = `<p style="color:#cbd5e1; font-size:12px; text-align:center;">Chat active for <strong>${escapeHtml(normalizedCode)}</strong>. Type a message below to start.</p>`;
+          msgBox.innerHTML = `<p style="color:#94a3b8; font-size:12px; text-align:center; margin:auto;">Chat open with <strong>${escapeHtml(getOrganizerDisplayLabel(normalizedCode))}</strong>. Type a message below.</p>`;
         }
       }
     })
@@ -1004,7 +1065,7 @@ window.fetchAdminSupportTickets = function () {
         fetchAdminTicketMessages(activeTicketId);
       } else if (!isChatActivatedByClick) {
         selectEl.value = "";
-        msgBox.innerHTML = `<p style="color:#64748b; font-size:12px; text-align:center;">Click 💬 Chat on an organizer row to activate chat.</p>`;
+        msgBox.innerHTML = `<p style="color:#64748b; font-size:12px; text-align:center; margin:auto;">Click 💬 Chat on an organizer row to open conversation.</p>`;
       }
     })
     .catch(() => {});
@@ -1019,11 +1080,14 @@ window.onAdminTicketChange = function () {
   isChatActivatedByClick = true;
   activeTicketId = tid;
   const found = supportTicketsCache.find(t => String(t.ticketId || t.id || "").trim() === tid);
-  if (found && found.orgCode) {
-    targetOrgCodeForChat = String(found.orgCode).trim().toUpperCase();
+  const resolvedCode = resolveOrgCodeFromTicket(found);
+  if (resolvedCode) {
+    targetOrgCodeForChat = resolvedCode;
+    unrepliedOrgCodes.delete(resolvedCode);
+    renderMergedOrganizersTable();
   }
   if (bannerEl) {
-    bannerEl.innerHTML = `Active Chat Target: <strong>${escapeHtml(targetOrgCodeForChat || tid)}</strong>`;
+    bannerEl.innerHTML = `Active Chat Target: <strong>${escapeHtml(getOrganizerDisplayLabel(targetOrgCodeForChat) || tid)}</strong>`;
   }
   fetchAdminTicketMessages(tid);
 };
@@ -1048,7 +1112,7 @@ function fetchAdminTicketMessages(ticketId) {
       if (!data || data.status !== "success") return;
       const msgs = Array.isArray(data.messages) ? data.messages : [];
       if (!msgs.length) {
-        msgBox.innerHTML = `<p style="color:#64748b; font-size:12px; text-align:center;">No messages in this thread yet.</p>`;
+        msgBox.innerHTML = `<p style="color:#64748b; font-size:12px; text-align:center; margin:auto;">No messages yet.</p>`;
         return;
       }
 
@@ -1060,7 +1124,7 @@ function fetchAdminTicketMessages(ticketId) {
         .trim()
         .toUpperCase();
       if (resolvedCode) {
-        if (!lastMsg?.isAdmin) {
+        if (isMessageFromCoordinator(lastMsg)) {
           unrepliedOrgCodes.add(resolvedCode);
         } else {
           unrepliedOrgCodes.delete(resolvedCode);
@@ -1070,13 +1134,25 @@ function fetchAdminTicketMessages(ticketId) {
 
       msgBox.innerHTML = msgs
         .map(m => {
-          const isAdmin = !!m.isAdmin;
+          const isOutgoingAdmin = !isMessageFromCoordinator(m);
           const safeImg = isSafeMediaUrl(m.imageUrl);
+          const senderLabel = isOutgoingAdmin
+            ? "You (Central)"
+            : escapeHtml(formatTitleCaseName(m.senderName || resolvedCode || "Coordinator"));
+          const timeStr = escapeHtml(formatMessageTime(m));
+          const tickHtml = isOutgoingAdmin ? `<span style="color:#6ee7b7;">✓✓</span>` : "";
+
           return `
-            <div style="margin-bottom:8px; padding:8px 10px; border-radius:8px; background:${isAdmin ? "#1e3a8a" : "#0f172a"}; border:1px solid ${isAdmin ? "#3b82f6" : "#334155"};">
-              <div style="font-size:10px; color:#94a3b8; margin-bottom:2px;">${isAdmin ? "Central Admin" : escapeHtml(formatTitleCaseName(m.senderName || "Coordinator"))}</div>
-              <div style="font-size:12px; color:#f8fafc;">${escapeHtml(m.text || "")}</div>
-              ${safeImg ? `<img src="${escapeHtml(safeImg)}" alt="Attachment" style="max-width:180px; border-radius:6px; margin-top:6px; display:block;">` : ""}
+            <div class="wa-msg-row ${isOutgoingAdmin ? "outgoing" : "incoming"}">
+              <div class="wa-bubble">
+                <div class="wa-bubble-sender">${senderLabel}</div>
+                <div>${escapeHtml(m.text || "")}</div>
+                ${safeImg ? `<img src="${escapeHtml(safeImg)}" alt="Attachment" style="max-width:190px; border-radius:8px; margin-top:6px; display:block;">` : ""}
+                <div class="wa-bubble-meta">
+                  <span>${timeStr}</span>
+                  ${tickHtml}
+                </div>
+              </div>
             </div>
           `;
         })
@@ -1589,66 +1665,25 @@ function sortStudentsByScoreDesc(list) {
   });
 }
 
-function renderAllSchoolsTopTenCard(studentsList) {
-  const topTen = sortStudentsByScoreDesc(studentsList).slice(0, 10);
+function renderSplitRankColumn(title, studentsList, limit = 10) {
+  const topList = sortStudentsByScoreDesc(studentsList).slice(0, limit);
 
-  const itemsHtml = topTen.length
-    ? topTen
+  const itemsHtml = topList.length
+    ? topList
         .map((st, idx) => {
           const clsNum = parseClassNumber(st.studentClass || st.class);
           const sc = parseFloat(st.score) || 0;
           const displayName = formatTitleCaseName(st.studentName || "Student");
           const orgCode = String(st.orgCode || st.schoolCode || "").trim();
           return `
-            <div style="padding:10px 10px; border-bottom:1px solid #1e293b; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
-              <div style="font-size:13px; color:#f8fafc;">
-                <strong style="color:#facc15;">#${idx + 1}</strong>
-                <span style="margin-left:6px; font-weight:700;">${escapeHtml(displayName)}${getSubjectBadge(st)}</span>
-                <span style="color:#94a3b8; margin-left:6px;">(Class ${clsNum || escapeHtml(st.studentClass || "-")} • ${escapeHtml(orgCode || "School")})</span>
-                <div style="font-size:11px; color:#cbd5e1; margin-top:2px; padding-left:24px;">${getAwardLabelByRank(idx)}</div>
-              </div>
-              <strong style="color:#4ade80; font-size:15px;">${sc}</strong>
-            </div>
-          `;
-        })
-        .join("")
-    : `<div style="padding:12px; font-size:12px; color:#64748b; text-align:center;">No ranked students available across schools.</div>`;
-
-  return `
-    <div style="grid-column:1 / -1; background:#091120; border:1px solid #facc15; border-radius:12px; padding:14px;">
-      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:10px; flex-wrap:wrap;">
-        <div style="font-weight:900; font-size:15px; color:#facc15;">
-          🌟 All Schools Combined — Top 10 Students
-        </div>
-        <span style="background:#0f172a; border:1px solid #334155; color:#facc15; padding:4px 10px; border-radius:8px; font-size:12px; font-weight:700;">
-          Top ${topTen.length} / ${studentsList.length} Students
-        </span>
-      </div>
-      <div style="background:#060c18; border:1px solid #1e293b; border-radius:10px;">
-        ${itemsHtml}
-      </div>
-    </div>
-  `;
-}
-
-function renderSplitRankColumn(title, studentsList) {
-  const topSix = sortStudentsByScoreDesc(studentsList).slice(0, 6);
-
-  const itemsHtml = topSix.length
-    ? topSix
-        .map((st, idx) => {
-          const clsNum = parseClassNumber(st.studentClass || st.class);
-          const sc = parseFloat(st.score) || 0;
-          const displayName = formatTitleCaseName(st.studentName || "Student");
-          return `
             <div style="padding:10px 8px; border-bottom:1px solid #1e293b;">
               <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
                 <span style="font-size:13px; color:#f8fafc;">
                   <strong style="color:#facc15;">#${idx + 1}</strong>
                   <span style="margin-left:4px;">${escapeHtml(displayName)}${getSubjectBadge(st)}</span>
-                  <span style="color:#94a3b8; margin-left:4px;">(${clsNum || escapeHtml(st.studentClass || "-")})</span>
+                  <span style="color:#94a3b8; margin-left:4px;">(Class ${clsNum || escapeHtml(st.studentClass || "-")}${orgCode ? ` • ${escapeHtml(orgCode)}` : ""})</span>
                 </span>
-                <strong style="color:#38bdf8; font-size:14px;">${sc}</strong>
+                <strong style="color:#38bdf8; font-size:14px;">${fmtNum(sc)}</strong>
               </div>
               <div style="font-size:11px; color:#e2e8f0; margin-top:4px; padding-left:22px;">
                 ${getAwardLabelByRank(idx)}
@@ -1669,12 +1704,12 @@ function renderSplitRankColumn(title, studentsList) {
   `;
 }
 
-function renderSingleSchoolSplitCard(orgCode, schoolName, schoolStudents) {
-  const groupLeft = schoolStudents.filter(s => {
+function renderDualTopTenCard(headerTitle, badgeText, studentsList) {
+  const groupLeft = studentsList.filter(s => {
     const c = parseClassNumber(s.studentClass || s.class);
     return c >= 1 && c <= 6;
   });
-  const groupRight = schoolStudents.filter(s => {
+  const groupRight = studentsList.filter(s => {
     const c = parseClassNumber(s.studentClass || s.class);
     return c >= 7 && c <= 12;
   });
@@ -1683,15 +1718,15 @@ function renderSingleSchoolSplitCard(orgCode, schoolName, schoolStudents) {
     <div style="grid-column:1 / -1; background:#060c18; border:1px solid #1e293b; border-radius:12px; padding:14px;">
       <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:12px; flex-wrap:wrap;">
         <div style="font-weight:800; font-size:15px; color:#f8fafc;">
-          🏫 ${escapeHtml(schoolName)} <span style="font-size:12px; color:#94a3b8;">(${escapeHtml(orgCode)})</span>
+          ${headerTitle}
         </div>
         <span style="background:#0f172a; border:1px solid #334155; color:#cbd5e1; padding:4px 10px; border-radius:8px; font-size:12px; font-weight:700;">
-          ${schoolStudents.length} Total
+          ${escapeHtml(badgeText)}
         </span>
       </div>
       <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(290px, 1fr)); gap:12px;">
-        ${renderSplitRankColumn("Classes 1 to 6", groupLeft)}
-        ${renderSplitRankColumn("Classes 7 to 12", groupRight)}
+        ${renderSplitRankColumn("Top 10 — Class 1st to 6th", groupLeft, 10)}
+        ${renderSplitRankColumn("Top 10 — Class 7th to 12th", groupRight, 10)}
       </div>
     </div>
   `;
@@ -1712,33 +1747,25 @@ window.loadSchoolRankings = function () {
     if (code) schoolMetaMap.set(code, o.schoolName || code);
   });
 
-  const groupedBySchool = new Map();
-  allStudentsCache.forEach(s => {
-    const code = String(s.orgCode || s.schoolCode || "UNASSIGNED").trim().toUpperCase();
-    if (!groupedBySchool.has(code)) groupedBySchool.set(code, []);
-    groupedBySchool.get(code).push(s);
-  });
+  if (selectedCode === "ALL") {
+    container.innerHTML = renderDualTopTenCard(
+      `🌟 All Schools Combined — Dual Top 10`,
+      `${allStudentsCache.length} Total Students`,
+      allStudentsCache
+    );
+    return;
+  }
 
-  const combinedTopTenHtml =
-    selectedCode === "ALL" ? renderAllSchoolsTopTenCard(allStudentsCache) : "";
+  const schoolStudents = allStudentsCache.filter(
+    s => String(s.orgCode || s.schoolCode || "").trim().toUpperCase() === selectedCode
+  );
+  const sName = schoolMetaMap.get(selectedCode) || selectedCode;
 
-  const codesToRender =
-    selectedCode === "ALL"
-      ? [...new Set([...schoolMetaMap.keys(), ...groupedBySchool.keys()])].sort()
-      : [selectedCode];
-
-  const schoolCardsHtml = codesToRender
-    .map(code => {
-      const sName = schoolMetaMap.get(code) || code;
-      const stList = groupedBySchool.get(code) || [];
-      return renderSingleSchoolSplitCard(code, sName, stList);
-    })
-    .join("");
-
-  const html = `${combinedTopTenHtml}${schoolCardsHtml}`;
-
-  container.innerHTML =
-    html || `<div style="color:#64748b; font-size:12px; padding:12px;">No ranking data available.</div>`;
+  container.innerHTML = renderDualTopTenCard(
+    `🏫 ${escapeHtml(sName)} <span style="font-size:12px; color:#94a3b8;">(${escapeHtml(selectedCode)})</span>`,
+    `${schoolStudents.length} Total`,
+    schoolStudents
+  );
 };
 
 window.loadSchoolStudentLedger = function () {
@@ -1785,7 +1812,7 @@ window.loadSchoolStudentLedger = function () {
             : tot > 0
             ? ((sc / tot) * 100).toFixed(2)
             : 0;
-        marksHtml = `<strong style="color:#4ade80;">${sc}/${tot}</strong> <span style="color:#38bdf8; font-size:11px;">(${escapeHtml(pct)}%)</span>`;
+        marksHtml = `<strong style="color:#4ade80;">${fmtNum(sc)}/${fmtNum(tot)}</strong> <span style="color:#38bdf8; font-size:11px;">(${escapeHtml(pct)}%)</span>`;
       }
 
       const approveBtn =
