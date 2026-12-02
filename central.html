@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>NVMSO - Central Command Panel 2026</title>
-  <link rel="stylesheet" href="central.css?v=29">
+  <link rel="stylesheet" href="central.css?v=33">
   <style>
     .nvms-logo-title span:nth-child(1) { color: #38bdf8; }
     .nvms-logo-title span:nth-child(2) { color: #4ade80; }
@@ -15,22 +15,154 @@
 
     @keyframes orgChatBlink {
       0%, 100% {
-        box-shadow: 0 0 0 0 rgba(250, 204, 21, 0.85);
-        background-color: #dc2626;
-        color: #ffffff;
+        box-shadow: 0 0 0 0 rgba(250, 204, 21, 0.9);
+        background-color: #dc2626 !important;
+        color: #ffffff !important;
         transform: scale(1);
       }
       50% {
-        box-shadow: 0 0 14px 4px rgba(250, 204, 21, 0.95);
-        background-color: #facc15;
-        color: #020617;
-        transform: scale(1.05);
+        box-shadow: 0 0 16px 5px rgba(250, 204, 21, 0.95);
+        background-color: #facc15 !important;
+        color: #020617 !important;
+        transform: scale(1.06);
       }
     }
 
     .org-chat-blink {
-      animation: orgChatBlink 1s infinite ease-in-out !important;
+      animation: orgChatBlink 0.9s infinite ease-in-out !important;
       border: 1px solid #fef08a !important;
+    }
+
+    .commander-action-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+
+    .net-profit-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: #020617;
+      border: 1px solid #22c55e;
+      color: #cbd5e1;
+      padding: 9px 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 700;
+    }
+
+    .net-profit-pill strong {
+      color: #4ade80;
+      font-size: 15px;
+      font-weight: 900;
+    }
+
+    .wa-chat-stream {
+      height: 270px;
+      overflow-y: auto;
+      background: #061017;
+      background-image: radial-gradient(rgba(148, 163, 184, 0.08) 1px, transparent 1px);
+      background-size: 16px 16px;
+      border: 1px solid #1e293b;
+      border-radius: 10px;
+      padding: 14px;
+      margin-bottom: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .wa-msg-row {
+      display: flex;
+      width: 100%;
+    }
+
+    .wa-msg-row.incoming {
+      justify-content: flex-start;
+    }
+
+    .wa-msg-row.outgoing {
+      justify-content: flex-end;
+    }
+
+    .wa-bubble {
+      max-width: 76%;
+      padding: 8px 12px;
+      border-radius: 12px;
+      font-size: 13px;
+      line-height: 1.4;
+      word-break: break-word;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+    }
+
+    .wa-msg-row.incoming .wa-bubble {
+      background: #1e293b;
+      color: #f8fafc;
+      border-top-left-radius: 2px;
+      border: 1px solid #334155;
+    }
+
+    .wa-msg-row.outgoing .wa-bubble {
+      background: #065f46;
+      color: #ecfdf5;
+      border-top-right-radius: 2px;
+      border: 1px solid #10b981;
+    }
+
+    .wa-bubble-sender {
+      font-size: 10px;
+      font-weight: 700;
+      opacity: 0.85;
+      margin-bottom: 2px;
+      color: #6ee7b7;
+    }
+
+    .wa-msg-row.incoming .wa-bubble-sender {
+      color: #38bdf8;
+    }
+
+    .wa-bubble-meta {
+      display: flex;
+      justify-content: flex-end;
+      align-items: center;
+      gap: 4px;
+      font-size: 10px;
+      opacity: 0.78;
+      margin-top: 3px;
+    }
+
+    .wa-composer {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      background: #0f172a;
+      padding: 8px;
+      border-radius: 10px;
+      border: 1px solid #334155;
+    }
+
+    .wa-composer input {
+      flex: 1;
+      min-width: 180px;
+      background: #020617 !important;
+      border: 1px solid #1e293b !important;
+      border-radius: 20px !important;
+      padding: 10px 14px !important;
+      color: #f8fafc !important;
+    }
+
+    .wa-send-btn {
+      background: #10b981 !important;
+      color: #020617 !important;
+      border: none;
+      border-radius: 20px !important;
+      padding: 10px 18px !important;
+      font-weight: 800;
+      width: auto !important;
+      cursor: pointer;
     }
 
     .modal-backdrop {
@@ -159,23 +291,31 @@
         <input type="number" id="cfg-exam-duration" min="5" max="300" value="30">
       </div>
     </div>
-    <button type="button" onclick="saveGlobalConfig()" class="btn-primary" style="background:#10b981; width:auto; cursor:pointer;">💾 Save Master Parameters</button>
+
+    <div class="commander-action-row">
+      <button type="button" onclick="saveGlobalConfig()" class="btn-primary" style="background:#10b981; width:auto; cursor:pointer;">💾 Save Master Parameters</button>
+      <div class="net-profit-pill" id="commander-net-profit-box">
+        <span>💰 NVMSO NET PROFIT:</span>
+        <strong id="nvmso-net-profit-value">0</strong>
+      </div>
+    </div>
   </div>
 
-  <!-- 1. ASSOCIATED SCHOOL ORGANIZERS, EXAM MODE & SETTLEMENTS -->
+  <!-- 1. ASSOCIATED SCHOOL ORGANIZERS, EXAM MODE, EXAM DATE & SETTLEMENTS -->
   <div class="card-box" style="border: 1px solid #38bdf8;">
     <h3 style="color:#38bdf8; text-align:left; margin-bottom:12px;">🏫 Associated School Organizers, Exam Modes, Exam Dates &amp; Settlement Manager</h3>
     <div style="overflow-x: auto;">
       <table style="width: 100%; border-collapse: collapse; text-align: left; font-size: 13px;">
         <thead>
           <tr style="border-bottom: 2px solid #334155; color: #94a3b8;">
-            <th style="padding:10px;">Org Code, School, Mode &amp; Exam Date</th>
+            <th style="padding:10px;">Org Code, School &amp; Mode</th>
+            <th style="padding:10px;">Exam Date</th>
             <th style="padding:10px;">Coordinator &amp; Payout UPI</th>
             <th style="padding:10px;">Reg (Online/Cash)</th>
             <th style="padding:10px;">Combined Comm. (15% + 5%)</th>
             <th style="padding:10px;">Net Cash Settlement</th>
             <th style="padding:10px;">UTR / Status</th>
-            <th style="padding:10px;">Action / Payout / Chat</th>
+            <th style="padding:10px;">Action / Payout / 💬 Chat</th>
           </tr>
         </thead>
         <tbody id="admin-organizers-rows" style="color: #f8fafc;"></tbody>
@@ -183,51 +323,38 @@
     </div>
   </div>
 
-  <!-- TOTAL COLLECTION LEDGER (NVMSO NET PROFIT) -->
-  <div id="total-collection-ledger-section" class="card-box" style="border: 1px solid #22c55e;">
-    <h3 style="color:#4ade80; text-align:left; margin-bottom:12px;">💰 Total Collection Ledger (NVMSO Net Profit)</h3>
-    <div id="nvms-profit-summary-cards" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap:12px; margin-bottom:15px;"></div>
-    <div style="overflow-x: auto;">
-      <table style="width: 100%; border-collapse: collapse; text-align: left; font-size: 13px;">
-        <thead>
-          <tr style="border-bottom: 2px solid #334155; color: #94a3b8;">
-            <th style="padding:10px;">School / Org Code</th>
-            <th style="padding:10px;">Verified Online Received</th>
-            <th style="padding:10px;">Net Cash Settled to NVMSO</th>
-            <th style="padding:10px;">Combined Comm. Paid Out</th>
-            <th style="padding:10px;">NVMSO Net Profit</th>
-          </tr>
-        </thead>
-        <tbody id="nvms-collection-ledger-rows" style="color: #f8fafc;"></tbody>
-      </table>
+  <!-- 2. WHATSAPP-STYLE SUPPORT & QUERY RESOLUTION CHAT DESK -->
+  <div id="support-chat-section" class="card-box" style="border: 1px solid #10b981;">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
+      <h3 style="color:#34d399; text-align:left; margin:0;">💬 Coordinator Chat Desk</h3>
+      <span id="admin-chat-status-pill" style="font-size:11px; color:#a7f3d0; background:rgba(16,185,129,0.14); border:1px solid rgba(52,211,153,0.35); padding:3px 10px; border-radius:999px; font-weight:700;">● Live</span>
     </div>
-  </div>
 
-  <!-- 2. LIVE SUPPORT & QUERY RESOLUTION CHAT DESK -->
-  <div id="support-chat-section" class="card-box" style="border: 1px solid #c084fc;">
-    <h3 style="color:#c084fc; text-align:left; margin-bottom:12px;">💬 Live Support &amp; Query Resolution Chat Desk</h3>
-    <div id="admin-chat-target-banner" style="margin-bottom:10px; font-size:12px; color:#e9d5ff; background:rgba(147,51,234,0.15); border:1px solid rgba(192,132,252,0.35); padding:8px 12px; border-radius:6px;">
-      Active Chat Target: <strong>All Tickets</strong>
+    <div id="admin-chat-target-banner" style="margin-bottom:10px; font-size:12px; color:#d1fae5; background:rgba(6,95,70,0.28); border:1px solid rgba(16,185,129,0.35); padding:8px 12px; border-radius:8px;">
+      Active Chat Target: <strong>Select Coordinator</strong>
     </div>
-    <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:12px;">
-      <select id="admin-chat-ticket-select" onchange="onAdminTicketChange()" style="min-width: 260px; background:#020617; color:#fff; border:1px solid #475569; padding:8px; border-radius:6px;">
+
+    <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:10px;">
+      <select id="admin-chat-ticket-select" onchange="onAdminTicketChange()" style="flex:1; min-width: 240px; background:#020617; color:#fff; border:1px solid #334155; padding:8px 10px; border-radius:8px;">
         <option value="">Select School Support Ticket...</option>
       </select>
-      <button type="button" onclick="fetchAdminSupportTickets()" class="btn-primary" style="background:#334155; width:auto; padding:8px 14px; font-size:12px; cursor:pointer;">🔄 Refresh Tickets</button>
+      <button type="button" onclick="fetchAdminSupportTickets()" class="btn-primary" style="background:#1e293b; width:auto; padding:8px 14px; font-size:12px; cursor:pointer; border:1px solid #475569;">🔄 Sync</button>
     </div>
-    <div id="admin-chat-messages" style="height: 200px; overflow-y: auto; background: #020617; border: 1px solid #334155; border-radius: 8px; padding: 12px; margin-bottom: 12px;">
-      <p style="color: #64748b; font-size: 12px; text-align: center;">Select a coordinator ticket to view conversation.</p>
+
+    <div id="admin-chat-messages" class="wa-chat-stream">
+      <p style="color: #64748b; font-size: 12px; text-align: center; margin: auto;">Click 💬 Chat on an organizer row to open WhatsApp-style conversation.</p>
     </div>
-    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-      <input type="text" id="admin-chat-reply-input" placeholder="Type reply to school coordinator..." style="flex:1; min-width:220px;">
-      <button type="button" onclick="sendAdminChatReply()" class="btn-primary" style="background:#9333ea; width:auto; padding:10px 18px; cursor:pointer;">Send Reply</button>
+
+    <div class="wa-composer">
+      <input type="text" id="admin-chat-reply-input" placeholder="Type a message..." onkeydown="if(event.key==='Enter' && !event.shiftKey){ event.preventDefault(); window.sendAdminChatReply(); }">
+      <button type="button" onclick="sendAdminChatReply()" class="btn-primary wa-send-btn">➤ Send</button>
     </div>
   </div>
 
-  <!-- 3. SCHOOL-WISE RANKING (DUAL-COLUMN SPLIT GRID: CLASS 1 TO 6 & CLASS 7 TO 12) -->
+  <!-- 3. DUAL TOP 10 RANKING (CLASS 1 TO 6 LEFT & CLASS 7 TO 12 RIGHT) -->
   <div class="card-box" style="border: 1px solid #facc15;">
-    <h3 style="color:#facc15; text-align:left; margin-bottom:6px;">🏆 School-Wise Dual-Column Split Rankings (Class 1–12)</h3>
-    <p style="font-size:12px; color:#94a3b8; margin:0 0 12px 0;">Split view: <strong>Class 1 to 6</strong> (Left) and <strong>Class 7 to 12</strong> (Right). When <strong>All Schools Combined</strong> is selected, Top 10 students across all schools are shown.</p>
+    <h3 style="color:#facc15; text-align:left; margin-bottom:6px;">🏆 Dual Top 10 Rankings (Class 1–6 &amp; Class 7–12)</h3>
+    <p style="font-size:12px; color:#94a3b8; margin:0 0 12px 0;">Left: <strong>Top 10 (Class 1st to 6th)</strong> | Right: <strong>Top 10 (Class 7th to 12th)</strong>. Filter by All Combined or a specific school.</p>
     <div style="margin-bottom:15px;">
       <select id="ranking-school-select" onchange="loadSchoolRankings()" style="min-width: 250px; background:#020617; color:#fff; border:1px solid #475569; padding:8px; border-radius:6px;">
         <option value="ALL">🏫 All Schools Combined</option>
@@ -310,6 +437,6 @@
   </div>
 </div>
 
-<script src="central.js?v=30"></script>
+<script src="central.js?v=33"></script>
 </body>
 </html>
