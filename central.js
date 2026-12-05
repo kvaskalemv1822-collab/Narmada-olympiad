@@ -2,7 +2,10 @@ const SERVER_URL = "https://nvmso-backend.onrender.com";
 const ADMIN_TOKEN_KEY = "nvmso_admin_token";
 const REF_SETTLED_STORAGE_KEY = "nvmso_settled_ref_base_map";
 
-let adminToken = sessionStorage.getItem(ADMIN_TOKEN_KEY) || "";
+let adminToken =
+  sessionStorage.getItem(ADMIN_TOKEN_KEY) ||
+  localStorage.getItem(ADMIN_TOKEN_KEY) ||
+  "";
 let allStudentsCache = [];
 let allOrganizersCache = [];
 let pendingSettlementsCache = [];
@@ -394,7 +397,11 @@ function updateNvmsNetProfitDisplay() {
 document.addEventListener("DOMContentLoaded", () => {
   updateNvmsNetProfitDisplay();
 
-  if (sessionStorage.getItem("nvmso_admin_logged") === "true" && adminToken) {
+  const isLogged =
+    sessionStorage.getItem("nvmso_admin_logged") === "true" ||
+    localStorage.getItem("nvmso_admin_logged") === "true";
+
+  if (isLogged && adminToken) {
     const loginScreen = document.getElementById("admin-login-screen");
     const mainContainer = document.getElementById("admin-main-container");
     if (loginScreen) loginScreen.classList.add("hidden");
@@ -403,6 +410,8 @@ document.addEventListener("DOMContentLoaded", () => {
   } else {
     sessionStorage.removeItem("nvmso_admin_logged");
     sessionStorage.removeItem(ADMIN_TOKEN_KEY);
+    localStorage.removeItem("nvmso_admin_logged");
+    localStorage.removeItem(ADMIN_TOKEN_KEY);
     adminToken = "";
   }
 });
@@ -415,6 +424,8 @@ window.logoutAdminSession = function () {
   adminToken = "";
   sessionStorage.removeItem(ADMIN_TOKEN_KEY);
   sessionStorage.removeItem("nvmso_admin_logged");
+  localStorage.removeItem(ADMIN_TOKEN_KEY);
+  localStorage.removeItem("nvmso_admin_logged");
   location.reload();
 };
 
@@ -450,6 +461,8 @@ window.verifyAdminPassword = async () => {
       adminToken = data.token;
       sessionStorage.setItem(ADMIN_TOKEN_KEY, adminToken);
       sessionStorage.setItem("nvmso_admin_logged", "true");
+      localStorage.setItem(ADMIN_TOKEN_KEY, adminToken);
+      localStorage.setItem("nvmso_admin_logged", "true");
       if (passInputEl) passInputEl.value = "";
       triggerGrandWelcome();
       initializeCentralPanelData();
