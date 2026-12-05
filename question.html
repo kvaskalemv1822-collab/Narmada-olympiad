@@ -4,44 +4,104 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>NVMSO - Question Bank & Parameters Manager</title>
-  <link rel="stylesheet" href="central.css?v=12">
+  <link rel="stylesheet" href="central.css?v=33">
+  <style>
+    @media print {
+      body {
+        background: #ffffff !important;
+        color: #000000 !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        width: 100% !important;
+      }
+      #question-main-container,
+      #print-preview-overlay {
+        display: none !important;
+      }
+      #printable-paper-sheet {
+        display: block !important;
+        color: #000000 !important;
+        background: #ffffff !important;
+      }
+      .nvmso-paper-page {
+        page-break-after: always;
+        break-after: page;
+        padding: 12mm;
+        box-sizing: border-box;
+      }
+      .nvmso-paper-page:last-child {
+        page-break-after: auto;
+        break-after: auto;
+      }
+    }
+  </style>
 </head>
 <body style="background: #0b0f19; padding: 15px; color:#fff; width:100vw;">
 
 <div id="question-main-container" style="width: 100%; max-width: 1200px; margin: 0 auto;">
-  <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #374151; padding-bottom: 15px; margin-bottom: 20px;">
+  <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; border-bottom: 1px solid #374151; padding-bottom: 15px; margin-bottom: 20px;">
     <div>
       <h1 style="font-size: 22px; margin:0;">📚 Exam Question Bank & Parameters Manager</h1>
-      <div style="font-size: 12px; color: #94a3b8;">Formulate Questions, Negative Marking & Delete Controls</div>
+      <div style="font-size: 12px; color: #94a3b8;">
+        Class &amp; Stream Question Bank, Positive/Negative Marking, N/V/C Sets &amp; Class-Wise Paper Print
+        <span id="server-sync-status" style="margin-left:8px;"></span>
+      </div>
     </div>
-    <div>
+    <div style="display:flex; gap:10px; align-items:center;">
+      <span style="font-size:12px; background:#1e293b; border:1px solid #334155; padding:6px 10px; border-radius:6px;">
+        Paper Limit: <strong id="exam-q-limit-badge" style="color:#facc15;">30</strong> Qs
+      </span>
       <a href="central.html" class="btn-primary" style="text-decoration: none; background: #4b5563; font-size: 12px; padding: 8px 12px;">⬅ Back to Control Room</a>
     </div>
   </div>
 
-  <!-- QUESTION MANAGER INPUT VECTOR CONTAINER -->
+  <!-- 1. ADD QUESTION FORM -->
   <div class="control-box" style="border: 1px solid #c084fc; background: rgba(15, 23, 42, 0.85); padding: 20px; border-radius: 12px; margin-bottom: 20px;">
     <h3 style="color:#c084fc; margin-top:0; margin-bottom: 15px;">✍️ Add New Exam Question Element</h3>
-    
-    <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:15px; margin-bottom: 15px;">
+
+    <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:15px; margin-bottom: 15px;">
       <div>
-        <label style="font-size:12px; color:#94a3b8; display:block; margin-bottom:5px;">Target Class Range:</label>
-        <select id="q-class-select" style="width:100%;" onchange="handleQuestionClassRangeChange(this.value)">
-          <option value="3-5">Class 3rd to 5th</option>
-          <option value="6-8" selected>Class 6th to 8th</option>
-          <option value="9-10">Class 9th to 10th</option>
-          <option value="11-12-Maths">Class 11th & 12th (Maths)</option>
-          <option value="11-12-Science">Class 11th & 12th (Science)</option>
+        <label style="font-size:12px; color:#94a3b8; display:block; margin-bottom:5px;">Target Class:</label>
+        <select id="q-class-select" style="width:100%;" onchange="handleAddClassChange()">
+          <option value="1">Class 1st</option>
+          <option value="2">Class 2nd</option>
+          <option value="3">Class 3rd</option>
+          <option value="4">Class 4th</option>
+          <option value="5">Class 5th</option>
+          <option value="6">Class 6th</option>
+          <option value="7">Class 7th</option>
+          <option value="8">Class 8th</option>
+          <option value="9">Class 9th</option>
+          <option value="10">Class 10th</option>
+          <option value="11">Class 11th</option>
+          <option value="12">Class 12th</option>
         </select>
       </div>
+
+      <div id="q-stream-wrapper" style="display:none;">
+        <label style="font-size:12px; color:#94a3b8; display:block; margin-bottom:5px;">Stream (Class 11 &amp; 12):</label>
+        <select id="q-stream-select" style="width:100%;" onchange="syncSubjectDropdown('q-class-select', 'q-stream-select', 'q-subject-select', false)">
+          <option value="biology">Biology Stream</option>
+          <option value="maths">Maths Stream</option>
+        </select>
+      </div>
+
       <div>
         <label style="font-size:12px; color:#94a3b8; display:block; margin-bottom:5px;">Subject Category:</label>
-        <select id="q-subject-select" style="width:100%;">
-          <option value="Maths">Mathematics</option>
-          <option value="Science">Science Column</option>
-          <option value="GK">General Knowledge / Logic</option>
+        <select id="q-subject-select" style="width:100%;"></select>
+      </div>
+
+      <div>
+        <label style="font-size:12px; color:#94a3b8; display:block; margin-bottom:5px;">Positive Marking (Correct Ans):</label>
+        <select id="q-positive-marking" style="width:100%; border-color:#4ade80;">
+          <option value="1" selected>+1 Mark</option>
+          <option value="2">+2 Marks</option>
+          <option value="3">+3 Marks</option>
+          <option value="4">+4 Marks</option>
+          <option value="5">+5 Marks</option>
         </select>
       </div>
+
       <div>
         <label style="font-size:12px; color:#94a3b8; display:block; margin-bottom:5px;">Negative Marking (Wrong Ans):</label>
         <select id="q-negative-marking" style="width:100%; border-color:#f87171;">
@@ -75,21 +135,108 @@
       </select>
     </div>
 
-    <button type="button" class="btn-primary" style="width:100%; background:linear-gradient(135deg, #7c3aed 0%, #c084fc 100%); padding: 12px; font-weight:bold; cursor:pointer;" onclick="addNewQuestionToBank()">➕ Save Question to Database Engine</button>
+    <button id="save-question-btn" type="button" class="btn-primary" style="width:100%; background:linear-gradient(135deg, #7c3aed 0%, #c084fc 100%); padding: 12px; font-weight:bold; cursor:pointer;" onclick="addNewQuestionToBank()">➕ Save Question to Database Engine</button>
   </div>
 
-  <!-- LIVE SAVED QUESTIONS PREVIEW PANEL WITH DELETE OPTION -->
+  <!-- 2. CLASS-WISE & SET-WISE (N / V / C) PAPER GENERATOR -->
+  <div class="control-box" style="border: 1px solid #22c55e; background: rgba(15, 23, 42, 0.85); padding: 20px; border-radius: 12px; margin-bottom: 20px;">
+    <h3 style="color:#4ade80; margin-top:0; margin-bottom: 6px;">🖨️ Center &amp; Class-Wise Set (N / V / C) Paper Generator</h3>
+    <p style="font-size:12px; color:#94a3b8; margin-top:0; margin-bottom:14px;">
+      <strong>Class 1st &amp; 2nd</strong> ka print sabhi organizers ke liye available hai (chahe ONLINE ho ya OFFLINE). <strong>Class 3rd se 12th</strong> ka print sirf <strong>OFFLINE</strong> mode wale organizers ke liye available hai. Jitne students honge, utne hi set-wise papers print honge.
+    </p>
+
+    <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap:12px; margin-bottom: 15px;">
+      <div>
+        <label style="font-size:12px; color:#94a3b8; display:block; margin-bottom:5px;">Select Center / School Code:</label>
+        <select id="batch-code-select" style="width:100%;" onchange="scheduleAutoFetchOfflineStudents(50)">
+          <option value="">-- Select Center Code --</option>
+        </select>
+      </div>
+
+      <div>
+        <label style="font-size:12px; color:#94a3b8; display:block; margin-bottom:5px;">Student Sankhya (Class Wise):</label>
+        <input type="text" id="batch-student-count-display" value="0" readonly style="width:100%; background:#020617; color:#4ade80; font-weight:700; border:1px solid #22c55e; cursor:not-allowed;">
+      </div>
+
+      <div>
+        <label style="font-size:12px; color:#94a3b8; display:block; margin-bottom:5px;">Target Class:</label>
+        <select id="print-class-select" style="width:100%;" onchange="handlePrintClassChange(); scheduleAutoFetchOfflineStudents(50);">
+          <option value="1" selected>Class 1st</option>
+          <option value="2">Class 2nd</option>
+          <option value="3">Class 3rd</option>
+          <option value="4">Class 4th</option>
+          <option value="5">Class 5th</option>
+          <option value="6">Class 6th</option>
+          <option value="7">Class 7th</option>
+          <option value="8">Class 8th</option>
+          <option value="9">Class 9th</option>
+          <option value="10">Class 10th</option>
+          <option value="11">Class 11th</option>
+          <option value="12">Class 12th</option>
+        </select>
+      </div>
+
+      <div id="print-stream-wrapper" style="display:none;">
+        <label style="font-size:12px; color:#94a3b8; display:block; margin-bottom:5px;">Stream (11 &amp; 12):</label>
+        <select id="print-stream-select" style="width:100%;" onchange="scheduleAutoFetchOfflineStudents(50)">
+          <option value="biology">Biology (Botany, Zoology, Chemistry)</option>
+          <option value="maths">Maths (Maths, Physics, Chemistry)</option>
+        </select>
+      </div>
+
+      <div>
+        <label style="font-size:12px; color:#94a3b8; display:block; margin-bottom:5px;">Print Order:</label>
+        <select id="print-mode-select" style="width:100%;">
+          <option value="student-copies" selected>Student Wise Set Order (1→N, 2→V, 3→C...)</option>
+          <option value="grouped-sets">Grouped By Set (All N, then V, then C)</option>
+          <option value="master-3-sets">3 Master Set Papers Only (N, V, C)</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- LIVE AUTO-FETCHED STUDENTS LIST FOR SELECTED CENTER & CLASS -->
+    <div id="live-offline-students-box" style="background:#020617; border:1px solid #1e293b; border-radius:8px; padding:12px; margin-bottom:14px;">
+      <div style="color:#94a3b8; font-size:12px;">Select center code and class to load students...</div>
+    </div>
+
+    <div id="print-action-controls" style="display:flex; flex-wrap:wrap; gap:10px; align-items:center;">
+      <button id="btn-print-papers" type="button" class="btn-primary" style="background:#16a34a; padding:10px 16px; font-weight:bold; cursor:pointer;" onclick="printBatchSetWisePapers(true)">
+        🖨️ Print Set-Wise Papers (<span id="print-q-limit-label">30</span> Qs)
+      </button>
+      <button id="btn-preview-papers" type="button" class="btn-primary" style="background:#0284c7; padding:10px 16px; font-weight:bold; cursor:pointer;" onclick="printBatchSetWisePapers(false)">
+        👁️ Preview Papers &amp; Answer Keys
+      </button>
+    </div>
+
+    <div id="print-eligibility-notice" style="margin-top:10px; font-size:12px;"></div>
+    <div id="batch-allotment-summary" style="margin-top:10px; font-size:12px; color:#cbd5e1;"></div>
+  </div>
+
+  <!-- 3. LIVE SAVED QUESTIONS PREVIEW PANEL -->
   <div class="control-box" style="border: 1px solid #334155; background: rgba(15, 23, 42, 0.85); padding: 20px; border-radius: 12px;">
     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom: 12px;">
       <h3 style="color:#38bdf8; margin:0;">📋 Live Saved Questions Preview (<span id="total-q-count">0</span>)</h3>
-      <select id="filter-q-class" onchange="renderFilteredQuestionsPreview()" style="background:#020617; color:#fff; border:1px solid #475569; padding:6px 10px; border-radius:6px; font-size:12px;">
-        <option value="ALL">All Class Ranges</option>
-        <option value="3-5">Class 3rd to 5th</option>
-        <option value="6-8">Class 6th to 8th</option>
-        <option value="9-10">Class 9th to 10th</option>
-        <option value="11-12-Maths">Class 11th & 12th (Maths)</option>
-        <option value="11-12-Science">Class 11th & 12th (Science)</option>
-      </select>
+      <div style="display:flex; flex-wrap:wrap; gap:8px;">
+        <input type="text" id="search-q-keyword" placeholder="Search keyword..." style="background:#020617; color:#fff; border:1px solid #475569; padding:6px 10px; border-radius:6px; font-size:12px;">
+        <select id="filter-q-class" onchange="handleFilterClassChange()" style="background:#020617; color:#fff; border:1px solid #475569; padding:6px 10px; border-radius:6px; font-size:12px;">
+          <option value="ALL">All Classes (1–12)</option>
+          <option value="1">Class 1st</option>
+          <option value="2">Class 2nd</option>
+          <option value="3">Class 3rd</option>
+          <option value="4">Class 4th</option>
+          <option value="5">Class 5th</option>
+          <option value="6">Class 6th</option>
+          <option value="7">Class 7th</option>
+          <option value="8">Class 8th</option>
+          <option value="9">Class 9th</option>
+          <option value="10">Class 10th</option>
+          <option value="11">Class 11th</option>
+          <option value="12">Class 12th</option>
+        </select>
+        <select id="filter-q-subject" onchange="renderFilteredQuestionsPreview()" style="background:#020617; color:#fff; border:1px solid #475569; padding:6px 10px; border-radius:6px; font-size:12px;">
+          <option value="ALL">All Subjects</option>
+        </select>
+      </div>
     </div>
     <div id="saved-questions-container" style="max-height: 450px; overflow-y: auto;">
       <p style="color: #64748b; font-size: 13px; text-align: center;">Loading saved questions...</p>
@@ -97,17 +244,23 @@
   </div>
 </div>
 
-<script>
-  function handleQuestionClassRangeChange(val) {
-    const subSelect = document.getElementById("q-subject-select");
-    if (!subSelect) return;
-    if (val === "11-12-Maths") {
-      subSelect.value = "Maths";
-    } else if (val === "11-12-Science") {
-      subSelect.value = "Science";
-    }
-  }
-</script>
-<script src="question.js?v=12"></script>
+<!-- PRINT PREVIEW MODAL OVERLAY -->
+<div id="print-preview-overlay" style="display:none; position:fixed; inset:0; background:rgba(2,6,23,0.92); z-index:9999; overflow-y:auto; padding:20px;">
+  <div style="max-width:900px; margin:0 auto; background:#ffffff; color:#000000; border-radius:10px; padding:20px;">
+    <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #cbd5e1; padding-bottom:10px; margin-bottom:15px;">
+      <strong style="font-size:15px;">🖨️ Set-Wise Question Paper &amp; Master Answer Key Preview</strong>
+      <div style="display:flex; gap:8px;">
+        <button type="button" onclick="window.print()" style="background:#16a34a; color:#fff; border:none; padding:7px 14px; border-radius:6px; font-weight:bold; cursor:pointer;">🖨️ Print Now</button>
+        <button type="button" onclick="closePrintPreviewOverlay()" style="background:#dc2626; color:#fff; border:none; padding:7px 14px; border-radius:6px; font-weight:bold; cursor:pointer;">✖ Close</button>
+      </div>
+    </div>
+    <div id="print-preview-body"></div>
+  </div>
+</div>
+
+<!-- ACTUAL PRINT SHEET CONTAINER -->
+<div id="printable-paper-sheet" style="display:none;"></div>
+
+<script src="question.js?v=33"></script>
 </body>
 </html>
