@@ -25,6 +25,30 @@ function escapeJsSingle(str) {
     .replace(/\n/g, " ");
 }
 
+function getStoredAdminToken() {
+  return (
+    sessionStorage.getItem(ADMIN_TOKEN_KEY) ||
+    localStorage.getItem(ADMIN_TOKEN_KEY) ||
+    ""
+  ).trim();
+}
+
+function saveAdminTokenEverywhere(token) {
+  const clean = String(token || "").trim();
+  if (!clean) return;
+  sessionStorage.setItem(ADMIN_TOKEN_KEY, clean);
+  sessionStorage.setItem("nvmso_admin_logged", "true");
+  localStorage.setItem(ADMIN_TOKEN_KEY, clean);
+  localStorage.setItem("nvmso_admin_logged", "true");
+}
+
+function clearAdminTokenEverywhere() {
+  sessionStorage.removeItem(ADMIN_TOKEN_KEY);
+  sessionStorage.removeItem("nvmso_admin_logged");
+  localStorage.removeItem(ADMIN_TOKEN_KEY);
+  localStorage.removeItem("nvmso_admin_logged");
+}
+
 function setSyncStatus(text, color = "#94a3b8") {
   const el = document.getElementById("server-sync-status");
   if (!el) return;
@@ -48,10 +72,7 @@ function getSelectedPrintClass() {
 }
 
 function getAdminHeaders(includeJson = true) {
-  const token =
-    sessionStorage.getItem(ADMIN_TOKEN_KEY) ||
-    localStorage.getItem(ADMIN_TOKEN_KEY) ||
-    "";
+  const token = getStoredAdminToken();
   const headers = {};
   if (includeJson) headers["Content-Type"] = "application/json";
   if (token) {
@@ -60,6 +81,32 @@ function getAdminHeaders(includeJson = true) {
   }
   return headers;
 }
+
+function handleUnauthorizedAdmin() {
+  clearAdminTokenEverywhere();
+  setSyncStatus("Admin login required", "#f87171");
+  const container = document.getElementById("saved-questions-container");
+  if (container) {
+    container.innerHTML = `
+      <div style="text-align:center; padding:16px; color:#fca5a5; font-size:13px;">
+        🔒 Admin login required. Please login from <a href="central.html" style="color:#38bdf8; font-weight:700;">central.html</a> first.
+      </div>
+    `;
+  }
+}
+
+window.applyManualAdminToken = async function () {
+  const inputEl = document.getElementById("manual-admin-token-input");
+  const rawTok = String(inputEl?.value || "").trim();
+  if (!rawTok) {
+    alert("⚠️ Please paste admin token first.");
+    return;
+  }
+  saveAdminTokenEverywhere(rawTok);
+  if (inputEl) inputEl.value = "";
+  await loadSavedQuestions();
+  await refreshLiveOfflineStudentsPreview();
+};
 
 async function fetchWithRetry(url, options = {}, retries = 2, delayMs = 2500) {
   let lastErr;
@@ -216,11 +263,23 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
   syncQuestionLimitLabels();
+
+  if (!getStoredAdminToken()) {
+    handleUnauthorizedAdmin();
+    return;
+  }
+
   loadSavedQuestions();
   scheduleAutoFetchOfflineStudents(50);
 });
 
 window.addNewQuestionToBank = async () => {
+  if (!getStoredAdminToken()) {
+    handleUnauthorizedAdmin();
+    alert("❌ Admin login required. Please login from central.html first.");
+    return;
+  }
+
   const qText = document.getElementById("q-text")?.value.trim() || "";
   const optA = document.getElementById("q-opt-a")?.value.trim() || "";
   const optB = document.getElementById("q-opt-b")?.value.trim() || "";
@@ -287,7 +346,7 @@ window.addNewQuestionToBank = async () => {
 
     const data = await res.json().catch(() => ({}));
     if (res.status === 401) {
-      setSyncStatus("Admin session expired", "#f87171");
+      handleUnauthorizedAdmin();
       alert("❌ Admin authentication required. Please open Central Panel (central.html) and login first.");
       return;
     }
@@ -517,7 +576,6 @@ function getOrganizerMode(org) {
 
 function isPrintAllowedForSelection(batchCode, classVal) {
   const clsNum = parseInt(classVal, 10);
-  // Class 1st and 2nd can be printed regardless of ONLINE or OFFLINE organizer mode
   if (clsNum === 1 || clsNum === 2) {
     return {
       allowed: true,
@@ -528,7 +586,6 @@ function isPrintAllowedForSelection(batchCode, classVal) {
     };
   }
 
-  // Class 3rd to 12th can only be printed when organizer has OFFLINE mode
   const orgObj = cachedOrganizers.find(o => getOrganizerCode(o) === batchCode);
   const mode = getOrganizerMode(orgObj);
   if (mode === "offline") {
@@ -568,6 +625,11 @@ function updatePrintControlsState(batchCode, classVal) {
 }
 
 async function syncOrganizersAndStudentsData() {
+  if (!getStoredAdminToken()) {
+    handleUnauthorizedAdmin();
+    return;
+  }
+
   try {
     const res = await fetchWithRetry(
       `${SERVER_URL}/api/admin/all_data`,
@@ -579,6 +641,10 @@ async function syncOrganizersAndStudentsData() {
       1,
       2000
     );
+    if (res.status === 401) {
+      handleUnauthorizedAdmin();
+      return;
+    }
     if (res.ok) {
       const data = await res.json().catch(() => ({}));
       if (data && data.status === "success") {
@@ -587,30 +653,6 @@ async function syncOrganizersAndStudentsData() {
       }
     }
   } catch (_) {}
-
-  if (!cachedStudents.length) {
-    const fallbackEndpoints = [
-      `${SERVER_URL}/api/admin/students`,
-      `${SERVER_URL}/api/students`,
-      `${SERVER_URL}/api/registrations`
-    ];
-    for (const url of fallbackEndpoints) {
-      try {
-        const res = await fetchWithRetry(url, { headers: getAdminHeaders(false) }, 1, 1500);
-        if (!res.ok) continue;
-        const data = await res.json().catch(() => ({}));
-        const list =
-          data.students ||
-          data.registrations ||
-          data.data ||
-          (Array.isArray(data) ? data : []);
-        if (Array.isArray(list) && list.length > 0) {
-          cachedStudents = list;
-          break;
-        }
-      } catch (_) {}
-    }
-  }
 
   populateCenterCodeDropdown();
 }
@@ -724,6 +766,11 @@ function renderLiveStudentsBox(batchCode, classVal, students) {
   const box = document.getElementById("live-offline-students-box");
   if (!box) return;
 
+  if (!getStoredAdminToken()) {
+    box.innerHTML = `<div style="color:#f87171; font-size:12px;">🔒 Admin login required to load students.</div>`;
+    return;
+  }
+
   if (!batchCode) {
     box.innerHTML = `<div style="color:#94a3b8; font-size:12px;">Center code select karein...</div>`;
     return;
@@ -777,6 +824,11 @@ function renderLiveStudentsBox(batchCode, classVal, students) {
 }
 
 async function refreshLiveOfflineStudentsPreview() {
+  if (!getStoredAdminToken()) {
+    handleUnauthorizedAdmin();
+    return;
+  }
+
   const batchCode = getSelectedBatchCode();
   const classVal = getSelectedPrintClass();
   const streamVal =
@@ -928,6 +980,12 @@ function renderMasterAnswerKeyHtml(batchCode, classVal, streamVal, masterSetsMap
 }
 
 window.printBatchSetWisePapers = async function (triggerBrowserPrint = true) {
+  if (!getStoredAdminToken()) {
+    handleUnauthorizedAdmin();
+    alert("❌ Admin login required. Please login from central.html first.");
+    return;
+  }
+
   const batchCode = getSelectedBatchCode();
   if (!batchCode) {
     alert("⚠️ Please select Center / School Code.");
@@ -1069,10 +1127,24 @@ window.printBatchSetWisePapers = async function (triggerBrowserPrint = true) {
 };
 
 async function loadSavedQuestions() {
+  if (!getStoredAdminToken()) {
+    handleUnauthorizedAdmin();
+    return;
+  }
+
   setSyncStatus("Syncing...", "#facc15");
   await fetchConfiguredQuestionLimit();
   try {
-    const res = await fetchWithRetry(`${SERVER_URL}/api/questions`, {}, 2, 2500);
+    const res = await fetchWithRetry(
+      `${SERVER_URL}/api/questions`,
+      { headers: getAdminHeaders(false) },
+      2,
+      2500
+    );
+    if (res.status === 401) {
+      handleUnauthorizedAdmin();
+      return;
+    }
     const data = await res.json().catch(() => ({}));
     if (data && data.status === "success" && Array.isArray(data.questions)) {
       cachedQuestionsList = data.questions;
@@ -1092,6 +1164,12 @@ async function loadSavedQuestions() {
 }
 
 window.deleteQuestion = async function (questionId) {
+  if (!getStoredAdminToken()) {
+    handleUnauthorizedAdmin();
+    alert("❌ Admin login required. Please login from central.html first.");
+    return;
+  }
+
   if (!questionId) {
     alert("⚠️ Question ID missing.");
     return;
@@ -1109,11 +1187,12 @@ window.deleteQuestion = async function (questionId) {
       1,
       2000
     );
-    const data = await res.json().catch(() => ({}));
     if (res.status === 401) {
+      handleUnauthorizedAdmin();
       alert("❌ Admin authentication required. Login in Central Panel first.");
       return;
     }
+    const data = await res.json().catch(() => ({}));
     if (data && data.status === "success") {
       alert("🗑️ Question deleted successfully!");
       await loadSavedQuestions();
