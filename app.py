@@ -1838,6 +1838,7 @@ def admin_add_question():
         opt_c = str(data.get("optionC") or "").strip()
         opt_d = str(data.get("optionD") or "").strip()
         correct_opt = str(data.get("correctOption") or "A").strip().upper()
+        pos_marking = max(0.25, min(10.0, float(data.get("positiveMarking") or 1)))
         neg_marking = max(0.0, min(5.0, float(data.get("negativeMarking") or 0)))
 
         if not q_text or not opt_a or not opt_b or not opt_c or not opt_d:
@@ -1857,6 +1858,7 @@ def admin_add_question():
             "optionC": opt_c,
             "optionD": opt_d,
             "correctOption": correct_opt,
+            "positiveMarking": pos_marking,
             "negativeMarking": neg_marking,
             "classGroup": cls_val,
             "classRange": cls_val,
