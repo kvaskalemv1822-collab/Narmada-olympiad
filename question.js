@@ -262,6 +262,17 @@ document.addEventListener("DOMContentLoaded", () => {
       window.renderFilteredQuestionsPreview();
     });
   }
+
+  const batchSelectEl = document.getElementById("batch-code-select");
+  if (batchSelectEl) {
+    batchSelectEl.addEventListener("pointerdown", async () => {
+      if (!cachedOrganizers.length && !cachedStudents.length) {
+        await syncOrganizersAndStudentsData();
+        await refreshLiveOfflineStudentsPreview();
+      }
+    });
+  }
+
   syncQuestionLimitLabels();
 
   if (!getStoredAdminToken()) {
@@ -683,7 +694,7 @@ function populateCenterCodeDropdown() {
   const sortedCodes = Array.from(codeToLabel.keys()).sort();
 
   if (!sortedCodes.length) {
-    selectEl.innerHTML = `<option value="">-- No Center Code Found --</option>`;
+    selectEl.innerHTML = `<option value="">-- Select Center Code --</option>`;
     return;
   }
 
@@ -694,12 +705,14 @@ function populateCenterCodeDropdown() {
       ? "NVMS911"
       : sortedCodes[0];
 
-  selectEl.innerHTML = sortedCodes
-    .map(
-      code =>
-        `<option value="${escapeHtml(code)}" ${code === activeVal ? "selected" : ""}>${escapeHtml(codeToLabel.get(code))}</option>`
-    )
-    .join("");
+  selectEl.innerHTML =
+    `<option value="">-- Select Center Code --</option>` +
+    sortedCodes
+      .map(
+        code =>
+          `<option value="${escapeHtml(code)}" ${code === activeVal ? "selected" : ""}>${escapeHtml(codeToLabel.get(code))}</option>`
+      )
+      .join("");
 }
 
 async function fetchClassStudentsForPrint(batchCode, classVal, streamVal) {
